@@ -61,6 +61,12 @@ export class QueueUI {
     this.summary.textContent = `${this.queue.jobs.length} job • ${active} đang xử lý • ${completed} xong • ${this.queue.running ? "đang gửi" : "tạm dừng"}`;
     document.getElementById("queueStartBtn").disabled = this.queue.running;
     document.getElementById("queuePauseBtn").disabled = !this.queue.running;
+    if (!this.queue.jobs.length) {
+      const empty = document.createElement("div");
+      empty.className = "queue-empty";
+      empty.textContent = "Chưa có job. Mở Generate để thêm ảnh và đưa tác vụ vào hàng đợi.";
+      this.list.appendChild(empty);
+    }
     for (const job of this.queue.jobs) this.list.appendChild(this.row(job));
   }
 

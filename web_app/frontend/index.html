@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TRELLIS — Chuyển Ảnh Sang 3D</title>
+  <title>Museum 3D Workbench</title>
   <link rel="icon" href="data:," />
   <script type="importmap">
     {
@@ -18,20 +18,24 @@
 <body>
   <div class="container">
     <header class="header">
-      <div>
-        <h1>Image to 3D Workbench</h1>
-        <p class="subtitle">Tạo mô hình, chuẩn bị ảnh, ghép và chỉnh sửa hiện vật 3D</p>
-      </div>
+      <div class="brand"><h1>MUSEUM 3D WORKBENCH</h1><span class="brand-caption">Image to 3D Studio</span></div>
+      <nav class="menu-bar" aria-label="Menu chính">
+        <details id="fileMenu" class="header-file-menu"><summary>File</summary>
+          <div class="header-actions">
+            <button id="saveProjectBtn" class="btn btn-small btn-secondary" type="button">Save Project ZIP</button>
+            <input id="openProjectInput" type="file" accept=".zip,application/zip" hidden />
+            <button id="openProjectBtn" class="btn btn-small btn-ghost" type="button">Open Project</button>
+            <button id="restoreProjectBtn" class="btn btn-small btn-ghost" type="button">Open Saved Local</button>
+            <button id="exportSceneBtn" class="btn btn-small btn-primary" type="button">Export Scene GLB</button>
+          </div>
+        </details>
+        <button type="button" data-workspace-menu="studio">Edit</button>
+        <button type="button" data-workspace-menu="view">View</button>
+        <button type="button" data-workspace-menu="doctor">Tools</button>
+      </nav>
       <div class="status-pill" id="serverBadge">
         <span class="dot" id="statusDot"></span>
         <span id="statusText">Chưa kết nối server</span>
-      </div>
-      <div class="header-actions">
-        <button id="saveProjectBtn" class="btn btn-small btn-secondary" type="button">Save Project ZIP</button>
-        <input id="openProjectInput" type="file" accept=".zip,application/zip" hidden />
-        <button id="openProjectBtn" class="btn btn-small btn-ghost" type="button">Open Project</button>
-        <button id="restoreProjectBtn" class="btn btn-small btn-ghost" type="button">Open Saved Local</button>
-        <button id="exportSceneBtn" class="btn btn-small btn-primary" type="button">Export Scene GLB</button>
       </div>
     </header>
 
@@ -50,11 +54,24 @@
       </button>
     </section>
 
-    <main class="grid">
+    <main class="grid" id="workbenchGrid">
+      <nav class="workspace-nav" aria-label="Không gian làm việc">
+        <div class="pane-kicker">WORKSPACE</div>
+        <div class="workspace-links">
+          <button type="button" data-workspace="generate"><span class="nav-square"></span>Generate</button>
+          <button type="button" data-workspace="image"><span class="nav-square"></span>Image Editor</button>
+          <button type="button" data-workspace="studio" class="active" aria-current="page"><span class="nav-square"></span>3D Studio</button>
+          <button type="button" data-workspace="doctor"><span class="nav-square"></span>Mesh Doctor</button>
+          <button type="button" data-workspace="materials"><span class="nav-square"></span>Materials</button>
+          <button type="button" data-workspace="projects"><span class="nav-square"></span>Projects</button>
+        </div>
+        <div id="navSceneHost" class="nav-scene"></div>
+      </nav>
       <!-- Cột trái: Upload ảnh & Process -->
-      <section class="card panel">
+      <section class="card panel input-panel" id="inputPanel" aria-label="Tạo mô hình từ ảnh">
         <div class="panel-header-row">
           <h2 class="panel-title">1. Chọn ảnh đầu vào</h2>
+          <button id="closeInputPanel" class="btn btn-small btn-ghost drawer-close" type="button" aria-label="Đóng bảng tải ảnh">×</button>
           <div class="panel-actions hidden" id="imageActions">
             <button id="addMoreBtn" class="btn btn-small btn-secondary" type="button">+ Thêm ảnh</button>
             <button id="clearAllBtn" class="btn btn-small btn-ghost" type="button">Xóa hết</button>
@@ -264,10 +281,20 @@
         <div id="errorBox" class="error-box hidden"></div>
       </section>
 
+      <section class="reference-pane" aria-label="Ảnh tham chiếu">
+        <div class="pane-kicker">REFERENCE IMAGE</div>
+        <button id="referenceChooseBtn" class="reference-preview-button" type="button" aria-label="Chọn ảnh tham chiếu">
+          <img id="referencePreview" class="hidden" alt="Ảnh tham chiếu đang chọn" />
+          <span id="referencePlaceholder">Chọn ảnh để xem cạnh mô hình 3D</span>
+        </button>
+        <div id="referenceCaption" class="reference-caption">Chưa có ảnh tham chiếu</div>
+        <button id="referenceGenerateBtn" class="btn btn-small btn-ghost" type="button">+ Thêm ảnh / tạo mô hình</button>
+      </section>
+
       <!-- Cột phải: Hiển thị 3D & Tải file -->
-      <section class="card panel">
+      <section class="card panel viewer-panel">
         <div class="viewer-header">
-          <h2 class="panel-title">2. Studio 3D</h2>
+          <h2 class="pane-kicker">3D VIEWPORT</h2>
           <label class="toggle-rotate">
             <input id="autoRotateToggle" type="checkbox" />
             <span>Tự xoay</span>
@@ -349,8 +376,9 @@
         </div>
       </section>
 
-      <aside class="card panel workbench-sidebar">
-        <details open><summary>Scene Objects</summary>
+      <aside class="card panel workbench-sidebar" aria-label="Thuộc tính mô hình">
+        <h2 class="pane-kicker">PROPERTIES</h2>
+        <details id="sceneObjectsPanel" open><summary>SCENE OBJECTS</summary>
           <div id="objectList" class="object-list"></div>
           <div class="queue-actions">
             <button id="objectDuplicateBtn" class="btn btn-small btn-ghost" type="button">Duplicate</button>
@@ -361,7 +389,7 @@
             <button id="objectFocusBtn" class="btn btn-small btn-ghost" type="button">Focus</button>
           </div>
         </details>
-        <details open><summary>Primitive Builder</summary>
+        <details id="primitivePanel" open><summary>Primitive Builder</summary>
           <div class="settings-grid">
             <label>Loại <select id="primitiveType"><option value="box">Box</option><option value="cylinder">Cylinder</option><option value="sphere">Sphere</option><option value="plane">Plane</option><option value="cone">Cone</option><option value="torus">Torus</option><option value="lathe">Lathe</option></select></label>
             <label>Màu <input id="primitiveColor" type="color" value="#b4a891" /></label>
@@ -372,7 +400,7 @@
           </div>
           <button id="addPrimitiveBtn" class="btn btn-small btn-secondary" type="button">+ Thêm khối</button>
         </details>
-        <details><summary>Transform & View</summary>
+        <details id="transformPanel"><summary>Transform & View</summary>
           <div class="settings-grid">
             <label>Tên <input id="objectNameInput" type="text" /></label>
             <label>Space <select id="transformSpace"><option>world</option><option>local</option></select></label>
@@ -403,9 +431,10 @@
             <label><input id="gridToggle" type="checkbox" checked /> Grid / Axes</label>
           </div>
         </details>
-        <details><summary>Ảnh tham chiếu & Đo đạc</summary>
+        <details id="measurePanel"><summary>Ảnh tham chiếu & Đo đạc</summary>
           <input id="referenceInput" type="file" accept="image/*" />
           <label>Opacity <input id="referenceOpacity" type="range" min="0" max="100" value="45" /></label>
+          <label><input id="referenceOverlayToggle" type="checkbox" /> Phủ ảnh lên viewport</label>
           <label><input id="referenceSplit" type="checkbox" /> Split View</label>
           <div class="queue-actions">
             <button id="measureDistanceBtn" class="btn btn-small btn-ghost" type="button">Đo 2 điểm</button>
@@ -415,7 +444,7 @@
           </div>
           <div id="measurements" class="mesh-stats"></div>
         </details>
-        <details><summary>Mesh Cut & Components</summary>
+        <details id="meshCutPanel"><summary>Mesh Cut & Components</summary>
           <div class="queue-actions">
             <label>Chọn mesh <select id="meshSelectionMode"><option value="object">Object</option><option value="face">Face click</option><option value="box">Box faces</option><option value="lasso">Lasso faces</option><option value="vertex">Vertex click</option><option value="edge">Edge click</option></select></label>
             <div id="meshSelectionInfo" class="file-info">Click lên mesh để chọn phần tử.</div>
@@ -448,7 +477,7 @@
           <label>Xóa components nhỏ hơn (faces) <input id="componentThreshold" type="number" min="1" value="10" /></label>
           <button id="componentRemoveSmallBtn" class="btn btn-small btn-ghost" type="button">Xóa theo ngưỡng</button>
         </details>
-        <details><summary>Mesh Doctor</summary>
+        <details id="meshDoctorPanel"><summary>Mesh Doctor</summary>
           <button id="meshInspectBtn" class="btn btn-small btn-secondary" type="button">Inspect</button>
           <div id="meshReport" class="mesh-report"></div>
           <label><input id="meshCreateVersion" type="checkbox" checked /> Tạo bản sao trước khi sửa</label>
@@ -467,7 +496,7 @@
           <button id="meshSimplifyBtn" class="btn btn-small btn-secondary" type="button">Tạo phiên bản giảm faces</button>
           <div id="meshComparison" class="mesh-report"></div>
         </details>
-        <details><summary>Material Editor</summary>
+        <details id="materialPanel"><summary>Material Editor</summary>
           <div class="settings-grid">
             <label>Base Color <input id="materialColor" type="color" value="#b4a891" /></label>
             <label>Preset <select id="materialPreset"><option value="custom">Custom</option><option value="bronze">Bronze</option><option value="stone">Stone</option><option value="marble">Marble</option><option value="wood">Wood</option><option value="ceramic">Ceramic</option><option value="gold">Gold</option></select></label>
@@ -488,7 +517,7 @@
           <button id="textureApplyBtn" class="btn btn-small btn-secondary" type="button">Áp texture</button>
           <button id="textureTransformBtn" class="btn btn-small btn-ghost" type="button">Cập nhật UV transform</button>
         </details>
-        <details><summary>Sculpt Brush</summary>
+        <details id="sculptPanel"><summary>Sculpt Brush</summary>
           <div class="settings-grid">
             <label>Brush <select id="sculptMode"><option value="off">Tắt</option><option value="smooth">Smooth</option><option value="inflate">Inflate</option><option value="deflate">Deflate</option><option value="flatten">Flatten</option><option value="grab">Grab</option></select></label>
             <label>Radius (mm) <input id="sculptRadius" type="number" min="1" max="500" value="20" /></label>
@@ -498,7 +527,6 @@
           <p class="capture-tip">Brush áp lên bản geometry mới và Undo được. Giới hạn 50.000 vertices mỗi mesh để giữ trình duyệt phản hồi.</p>
         </details>
       </aside>
-    </main>
     <section class="card queue-panel" id="queuePanel">
       <details open>
         <summary><strong>Generation Queue</strong> <span id="queueSummary">Chưa có job</span></summary>
@@ -514,6 +542,7 @@
         <div id="queueList" class="queue-list"></div>
       </details>
     </section>
+    </main>
   </div>
 
   <script type="module" src="./app.js"></script>

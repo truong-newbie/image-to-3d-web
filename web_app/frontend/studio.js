@@ -128,9 +128,9 @@ export class Studio {
     fillLight.position.set(-0.3, 0.1, -0.2);
     this.scene.add(fillLight);
 
-    const grid = new THREE.GridHelper(1, 100, 0x94a3b8, 0xcbd5e1);
+    const grid = new THREE.GridHelper(1, 100, 0x425a75, 0x2a3a4f);
     grid.material.transparent = true;
-    grid.material.opacity = 0.5;
+    grid.material.opacity = 0.35;
     this.grid = grid;
     this.axes = new THREE.AxesHelper(0.15);
     this.scene.add(grid);

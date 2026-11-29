@@ -47,6 +47,8 @@ Các trạng thái hiển thị là bước thực tế do API báo; không có 
 
 ## 3D Studio
 
+- Bố cục workbench: menu Workspace ở trái; danh sách Scene Objects ngay dưới menu; ảnh tham chiếu cạnh viewport; Properties bên phải; Generation Queue phía dưới. **Generate** và **Image Editor** mở bảng công cụ ảnh dạng ngăn kéo, đóng bằng `×` hoặc Escape. **File** chứa Save/Open Project và Export Scene GLB; **Projects** mở cùng menu này.
+- Chọn ảnh tham chiếu ở khung bên trái để xem cạnh mô hình. Tùy chọn **Phủ ảnh lên viewport** trong nhóm *Ảnh tham chiếu & Đo đạc* mới hiển thị overlay; Split View vẫn dùng được khi cần.
 - Mở nhiều GLB, thêm kết quả queue hoặc tạo Box/Cylinder/Sphere/Plane/Cone/Torus/Lathe tại trình duyệt. Frame/frustum/box từ ảnh ở luồng dựng khối cũ vẫn dùng được. Outliner chọn nhiều object (Ctrl+click), đổi tên, ẩn, khóa, duplicate, delete, group/ungroup, isolate, focus.
 - Translate/rotate/scale bằng gizmo hoặc ô số; local/world, grid/rotation snap, auto center, drop to ground, align, reset transform. Kích thước UI và vị trí nhập theo **mm**, glTF dùng **mét**. Reference Scale: chọn hai điểm trên mesh rồi nhập khoảng cách thật.
 - Plane Cut có preview clipping và **Apply tạo geometry thật**; giữ phía dương/âm hoặc tách đôi. Cap chỉ dùng cho mesh kín, đơn giản/convex. Box Crop giữ phần trong sáu mặt phẳng và cập nhật geometry thật. Face click, box và lasso chọn faces; Vertex/Edge click chọn và tô sáng phần tử gần điểm bấm để xem vị trí/chiều dài, chưa chỉnh sửa topology ở mức Vertex/Edge. Có thể xóa faces hoặc chọn connected component trong danh sách. Undo/Redo dùng các snapshot tham chiếu geometry với giới hạn 30 bước.

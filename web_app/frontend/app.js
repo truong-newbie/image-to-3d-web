@@ -102,6 +102,60 @@ const generationQueue = new GenerationQueue(getApiBase, () => {
 });
 let queueUI = null;
 
+function initializeWorkbenchLayout() {
+  const sidebar = document.querySelector(".workbench-sidebar");
+  const transformPanel = document.getElementById("transformPanel");
+  document.getElementById("navSceneHost").appendChild(document.getElementById("sceneObjectsPanel"));
+  if (window.matchMedia("(max-width: 900px)").matches) document.getElementById("sceneObjectsPanel").open = false;
+  const quickTransform = document.createElement("section");
+  quickTransform.className = "quick-transform";
+  quickTransform.innerHTML = '<h3>Transform</h3><div class="quick-transform-fields"></div>';
+  for (const axis of ["x", "y", "z"]) {
+    const field = transformPanel.querySelector(`.transform-number[data-transform="position"][data-axis="${axis}"]`);
+    field.disabled = true;
+    field.placeholder = "—";
+    quickTransform.lastElementChild.appendChild(field.closest("label"));
+  }
+  sidebar.insertBefore(quickTransform, document.getElementById("primitivePanel"));
+  sidebar.insertBefore(resultSection, document.getElementById("primitivePanel"));
+  document.getElementById("primitivePanel").open = false;
+
+  const selectWorkspace = (name) => {
+    const drawer = name === "generate" || name === "image";
+    const navName = name === "view" ? "studio" : name;
+    document.body.classList.toggle("drawer-open", drawer);
+    document.querySelectorAll("[data-workspace]").forEach((button) => {
+      const active = button.dataset.workspace === navName;
+      button.classList.toggle("active", active);
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+    if (name === "image") document.getElementById("maskEditorPanel").open = true;
+    if (name === "doctor") document.getElementById("meshDoctorPanel").open = true;
+    if (name === "materials") document.getElementById("materialPanel").open = true;
+    if (name === "view") document.getElementById("transformPanel").open = true;
+    if (name === "projects") document.getElementById("fileMenu").open = true;
+    if (name !== "projects") document.getElementById("fileMenu").open = false;
+    const destination = { doctor: "meshDoctorPanel", materials: "materialPanel", view: "transformPanel" }[name];
+    if (destination) document.getElementById(destination).scrollIntoView({ block: "nearest" });
+    if (name === "studio" && window.matchMedia("(max-width: 900px)").matches)
+      document.querySelector(".viewer-panel").scrollIntoView({ block: "start" });
+    requestAnimationFrame(() => studio.resize());
+  };
+  document.querySelectorAll("[data-workspace]").forEach((button) =>
+    button.addEventListener("click", () => selectWorkspace(button.dataset.workspace)));
+  document.querySelectorAll("[data-workspace-menu]").forEach((button) =>
+    button.addEventListener("click", () => selectWorkspace(button.dataset.workspaceMenu)));
+  document.getElementById("closeInputPanel").addEventListener("click", () => selectWorkspace("studio"));
+  document.getElementById("referenceGenerateBtn").addEventListener("click", () => selectWorkspace("generate"));
+  document.getElementById("referenceChooseBtn").addEventListener("click", () => document.getElementById("referenceInput").click());
+  document.addEventListener("pointerdown", (event) => {
+    const menu = document.getElementById("fileMenu");
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
+  });
+}
+initializeWorkbenchLayout();
+
 function getApiBase() {
   return apiUrlInput.value.trim().replace(/\/+$/, "");
 }
@@ -308,6 +362,7 @@ function renderThumbnails() {
     imageActions.classList.add("hidden");
     fileInfo.classList.add("hidden");
     syncEditorView();
+    syncReferencePreview();
     return;
   }
 
@@ -380,6 +435,20 @@ function renderThumbnails() {
   }
   fileInfo.classList.remove("hidden");
   syncEditorView();
+  syncReferencePreview();
+}
+
+function syncReferencePreview() {
+  const preview = document.getElementById("referencePreview");
+  const caption = document.getElementById("referenceCaption");
+  const source = referenceUrl || previewUrls[activeInputIndex];
+  preview.classList.toggle("hidden", !source);
+  document.getElementById("referencePlaceholder").classList.toggle("hidden", Boolean(source));
+  if (source) preview.src = source;
+  else preview.removeAttribute("src");
+  caption.textContent = referenceUrl
+    ? (document.getElementById("referenceInput").files[0]?.name || "Ảnh tham chiếu")
+    : (selectedFiles[activeInputIndex]?.name || "Chưa có ảnh tham chiếu");
 }
 
 function addFiles(fileList) {
@@ -438,6 +507,9 @@ async function checkServer() {
 
 function updateStudioPanel() {
   renderObjectList();
+  document.querySelectorAll(".quick-transform .transform-number").forEach((input) => {
+    input.disabled = !studio.getSelected();
+  });
   const dimensions = studio.getDimensionsMm();
   studioToolbar.classList.toggle("hidden", !studio.hasModel() && !studio.canUndo());
   undoBtn.disabled = !studio.canUndo();
@@ -1103,22 +1175,35 @@ document.getElementById("cameraView").addEventListener("change", (event) => stud
 document.getElementById("displayMode").addEventListener("change", (event) => studio.setDisplayMode(event.target.value));
 document.getElementById("gridToggle").addEventListener("change", (event) => studio.setGridVisible(event.target.checked));
 let referenceUrl = null;
+function updateReferenceOverlay() {
+  const split = document.getElementById("referenceSplit").checked;
+  const visible = Boolean(referenceUrl) && (split || document.getElementById("referenceOverlayToggle").checked);
+  document.getElementById("referenceOverlay").classList.toggle("hidden", !visible);
+  document.querySelector(".viewer-wrap").classList.toggle("split-reference", Boolean(referenceUrl) && split);
+  studio.resize();
+}
 document.getElementById("referenceInput").addEventListener("change", (event) => {
   if (referenceUrl) URL.revokeObjectURL(referenceUrl);
+  referenceUrl = null;
   const file = event.target.files[0];
-  if (!file) return;
+  if (!file) {
+    document.getElementById("referenceOverlay").removeAttribute("src");
+    updateReferenceOverlay(); syncReferencePreview();
+    return;
+  }
   referenceUrl = URL.createObjectURL(file);
   const image = document.getElementById("referenceOverlay");
   image.src = referenceUrl;
-  image.classList.remove("hidden");
+  updateReferenceOverlay();
+  syncReferencePreview();
 });
 document.getElementById("referenceOpacity").addEventListener("input", (event) => {
   document.getElementById("referenceOverlay").style.opacity = String(Number(event.target.value) / 100);
 });
 document.getElementById("referenceSplit").addEventListener("change", (event) => {
-  document.querySelector(".viewer-wrap").classList.toggle("split-reference", event.target.checked);
-  studio.resize();
+  updateReferenceOverlay();
 });
+document.getElementById("referenceOverlayToggle").addEventListener("change", updateReferenceOverlay);
 document.getElementById("measureDistanceBtn").addEventListener("click", () => {
   studio.setMeasureMode("distance", ({ distanceMm }) => {
     document.getElementById("measurements").textContent = `Khoảng cách: ${distanceMm.toFixed(1)} mm`;
@@ -1298,6 +1383,14 @@ autoRotateToggle.addEventListener("change", (event) => {
   studio.setAutoRotate(event.target.checked);
 });
 window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && document.body.classList.contains("drawer-open")) {
+    document.querySelector('[data-workspace="studio"]').click();
+    return;
+  }
+  if (event.key === "Escape" && document.getElementById("fileMenu").open) {
+    document.getElementById("fileMenu").open = false;
+    return;
+  }
   if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     event.preventDefault();
