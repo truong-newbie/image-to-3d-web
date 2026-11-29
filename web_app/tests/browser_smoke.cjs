@@ -1,0 +1,105 @@
+/* Run with a local static server; playwright-core is a test-only dependency. */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { chromium } = require(process.argv[2] || "playwright-core");
+
+const chrome = process.argv[3] || undefined;
+const base = process.argv[4] || "http://127.0.0.1:5500/";
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  try {
+    const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1600, height: 1000 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(String(error)));
+    let posted = 0;
+    let firstKey = null;
+    let retryKey = null;
+    const polls = new Map();
+    await page.route("http://mock.test/**", async (route) => {
+      const url = new URL(route.request().url());
+      const headers = { "access-control-allow-origin": "*", "content-type": "application/json" };
+      const reply = (status, data) => route.fulfill({ status, headers, body: JSON.stringify(data) });
+      if (url.pathname === "/health") return reply(200, { status: "ok", model_loaded: true, gpu: "mock", queue_capacity: 8, session_id: "mock-session" });
+      if (url.pathname === "/jobs" && route.request().method() === "POST") {
+        const body = route.request().postData() || "";
+        const key = body.match(/name="client_request_id"\r\n\r\n([^\r]+)/)?.[1];
+        if (posted++ === 0) { firstKey = key; return reply(429, { detail: "Queue full" }); }
+        if (posted === 2) return reply(400, { detail: "Invalid upload" });
+        if (key === firstKey) retryKey = key;
+        const id = `job${posted}`;
+        polls.set(id, 0);
+        return reply(200, { job_id: id, status: "queued" });
+      }
+      const match = url.pathname.match(/^\/jobs\/(job\d+)$/);
+      if (match) {
+        const count = (polls.get(match[1]) || 0) + 1;
+        polls.set(match[1], count);
+        return reply(200, { job_id: match[1], status: count > 1 ? "done" : "processing",
+          step: count > 1 ? "Hoàn tất" : "Đang sinh", vertices: 8, faces: 12,
+          finished_at: Date.now() / 1000, downloads: { glb: `/jobs/${match[1]}/download/glb` } });
+      }
+      return reply(404, { detail: "Not found" });
+    });
+
+    await page.goto(`${base}?api=http%3A%2F%2Fmock.test`, { waitUntil: "networkidle" });
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 32;
+      canvas.getContext("2d").fillRect(0, 0, 32, 32);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+    await page.locator("#imageInput").setInputFiles(Array.from({ length: 20 }, (_, i) => ({
+      name: `image_${i}.png`, mimeType: "image/png", buffer: Buffer.from(png, "base64"),
+    })));
+    await page.locator('input[name="processMode"][value="batch"]').check();
+    await page.locator("#addQueueBtn").click();
+    await page.waitForFunction(() => document.querySelectorAll(".queue-row").length === 20);
+    await page.locator('.queue-row [data-action="cancel"]').first().click();
+    await page.waitForFunction(() => document.querySelectorAll(".status-cancelled").length === 1);
+    await page.locator('.status-cancelled [data-action="retry"]').click();
+    await page.waitForFunction(() => document.querySelectorAll(".status-pending").length === 20);
+    await page.locator("#addPrimitiveBtn").click();
+    await page.locator("#queueStartBtn").click();
+    await page.waitForFunction(() => document.querySelectorAll(".status-failed").length > 0, null, { timeout: 15000 });
+    await page.locator('.status-failed [data-action="retry"]').first().click();
+    await page.waitForFunction(() => document.querySelectorAll(".status-completed").length > 0, null, { timeout: 20000 });
+    assert.equal(await page.locator("#objectList .object-row").count(), 1, "queue must not replace Studio object");
+    for (let attempt = 0; attempt < 12 && !retryKey; attempt += 1) await page.waitForTimeout(1000);
+    assert.equal(firstKey, retryKey, "429 retry must reuse idempotency key");
+    await page.reload({ waitUntil: "networkidle" });
+    assert.equal(await page.locator(".queue-row").count(), 20, "IndexedDB must restore all jobs");
+
+    const studio = await browser.newPage({ acceptDownloads: true, viewport: { width: 1600, height: 1000 } });
+    studio.on("pageerror", (error) => errors.push(String(error)));
+    await studio.goto(base, { waitUntil: "networkidle" });
+    for (let i = 0; i < 5; i += 1) await studio.locator("#addPrimitiveBtn").click();
+    assert.equal(await studio.locator("#objectList .object-row").count(), 5);
+    await studio.locator("#cutApplyBtn").evaluate((element) => { element.closest("details").open = true; });
+    await studio.locator("#cutCap").check();
+    await studio.locator("#cutApplyBtn").click();
+    await studio.locator("#meshInspectBtn").evaluate((element) => { element.closest("details").open = true; });
+    await studio.locator("#meshInspectBtn").click();
+    assert.match(await studio.locator("#meshReport").textContent(), /Watertight: true/);
+    await studio.locator("#undoBtn").click();
+    await studio.locator("#meshInspectBtn").click();
+    assert.match(await studio.locator("#meshReport").textContent(), /12 faces/);
+    await studio.locator("#meshNormalsBtn").click();
+    assert.equal(await studio.locator("#objectList .object-row").count(), 6, "repair must preserve original by default");
+    await studio.locator("#undoBtn").click();
+    assert.equal(await studio.locator("#objectList .object-row").count(), 5);
+    const [glb] = await Promise.all([studio.waitForEvent("download"), studio.locator("#exportSceneBtn").click()]);
+    assert.equal(fs.readFileSync(await glb.path()).subarray(0, 4).toString(), "glTF");
+    const [stl] = await Promise.all([studio.waitForEvent("download"), studio.locator("#exportStlBtn").click()]);
+    const stlBytes = fs.readFileSync(await stl.path());
+    assert.equal(stlBytes.length, 84 + 50 * stlBytes.readUInt32LE(80));
+    const [zip] = await Promise.all([studio.waitForEvent("download"), studio.locator("#saveProjectBtn").click()]);
+    await studio.locator("#openProjectInput").setInputFiles(await zip.path());
+    await studio.waitForTimeout(500);
+    assert.equal(await studio.locator("#objectList .object-row").count(), 5, "project must restore scene hierarchy");
+    assert.deepEqual(errors, []);
+    console.log("Browser smoke OK: 20 jobs, cancel/retry, upload failure, 429 retry, reload, Studio, cut/undo, project ZIP");
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

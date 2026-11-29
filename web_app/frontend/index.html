@@ -19,12 +19,19 @@
   <div class="container">
     <header class="header">
       <div>
-        <h1>Image to 3D Studio</h1>
-        <p class="subtitle">Chuyển 1 hoặc nhiều ảnh 2D thành mô hình 3D (GLB, STL, OBJ, PLY)</p>
+        <h1>Image to 3D Workbench</h1>
+        <p class="subtitle">Tạo mô hình, chuẩn bị ảnh, ghép và chỉnh sửa hiện vật 3D</p>
       </div>
       <div class="status-pill" id="serverBadge">
         <span class="dot" id="statusDot"></span>
         <span id="statusText">Chưa kết nối server</span>
+      </div>
+      <div class="header-actions">
+        <button id="saveProjectBtn" class="btn btn-small btn-secondary" type="button">Save Project ZIP</button>
+        <input id="openProjectInput" type="file" accept=".zip,application/zip" hidden />
+        <button id="openProjectBtn" class="btn btn-small btn-ghost" type="button">Open Project</button>
+        <button id="restoreProjectBtn" class="btn btn-small btn-ghost" type="button">Open Saved Local</button>
+        <button id="exportSceneBtn" class="btn btn-small btn-primary" type="button">Export Scene GLB</button>
       </div>
     </header>
 
@@ -59,12 +66,13 @@
           <div id="dropzonePlaceholder" class="dropzone-placeholder">
             <div class="upload-icon">🖼️</div>
             <p class="dropzone-main">Bấm để chọn 1 hoặc nhiều ảnh, hoặc kéo thả vào đây</p>
-            <p class="dropzone-sub">Hỗ trợ PNG, JPG, WEBP (tối đa 12 ảnh)</p>
+            <p class="dropzone-sub">PNG, JPG, WEBP • tối đa 12 ảnh mỗi job multi-view; Batch có thể chọn nhiều hơn</p>
           </div>
           <div id="thumbGrid" class="thumb-grid hidden"></div>
         </label>
 
         <div id="fileInfo" class="file-info hidden"></div>
+        <label id="viewLabelRow" class="view-label-row hidden">Góc ảnh đang chọn <select id="viewLabelSelect"><option value="unlabeled">Chưa gắn nhãn</option><option value="front">Front</option><option value="back">Back</option><option value="left">Left</option><option value="right">Right</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
 
         <!-- Chọn loại quy trình tạo 3D -->
         <div id="workflowBox" class="mode-box hidden">
@@ -133,6 +141,59 @@
           </p>
         </div>
 
+        <details id="maskEditorPanel" class="workbench-details">
+          <summary>Image Editor • nhiều vùng mask</summary>
+          <div class="queue-actions">
+            <button id="maskNewBtn" class="btn btn-small btn-secondary" type="button">+ Mask</button>
+            <select id="maskSelect" aria-label="Chọn mask"></select>
+            <input id="maskNameInput" type="text" placeholder="Tên vùng" aria-label="Tên mask" />
+            <input id="maskColorInput" type="color" value="#ef4444" aria-label="Màu mask" />
+          </div>
+          <div class="queue-actions" id="maskTools">
+            <button type="button" data-mask-tool="rectangle" class="btn btn-small btn-secondary">Rectangle</button>
+            <button type="button" data-mask-tool="polygon" class="btn btn-small btn-ghost">Polygon</button>
+            <button type="button" data-mask-tool="lasso" class="btn btn-small btn-ghost">Lasso</button>
+            <button type="button" data-mask-tool="brush" class="btn btn-small btn-ghost">Brush +</button>
+            <button type="button" data-mask-tool="erase" class="btn btn-small btn-ghost">Brush −</button>
+            <label>Brush <input id="maskBrushSize" type="range" min="2" max="100" value="18" /></label>
+          </div>
+          <canvas id="maskCanvas" class="mask-canvas"></canvas>
+          <div class="queue-actions">
+            <button id="rembgPreviewBtn" class="btn btn-small btn-secondary" type="button">Tách nền tự động (Colab)</button>
+            <button id="rembgApplyBtn" class="btn btn-small btn-ghost" type="button" disabled>Áp mask tự động</button>
+            <button id="maskInvertBtn" class="btn btn-small btn-ghost" type="button">Invert</button>
+            <button id="maskFeatherBtn" class="btn btn-small btn-ghost" type="button">Feather</button>
+            <button id="maskExpandBtn" class="btn btn-small btn-ghost" type="button">Expand</button>
+            <button id="maskShrinkBtn" class="btn btn-small btn-ghost" type="button">Shrink</button>
+            <button id="maskUndoBtn" class="btn btn-small btn-ghost" type="button">Undo</button>
+            <button id="maskRedoBtn" class="btn btn-small btn-ghost" type="button">Redo</button>
+            <button id="maskResetBtn" class="btn btn-small btn-ghost" type="button">Reset</button>
+            <button id="maskExportBtn" class="btn btn-small btn-secondary" type="button">Xuất PNG RGBA</button>
+            <button id="maskQueueBtn" class="btn btn-small btn-primary" type="button">Mask → Queue</button>
+          </div>
+          <img id="rembgPreviewImage" class="rembg-preview hidden" alt="Xem trước mask tách nền" />
+          <p class="capture-tip">Polygon: bấm các góc, bấm đúp để khép. Cuộn để zoom; kéo chuột giữa hoặc giữ Alt để pan. Mask chỉ áp dụng lên bản xuất, ảnh gốc vẫn giữ nguyên.</p>
+        </details>
+
+        <details id="enhancePanel" class="workbench-details">
+          <summary>Image Enhancement • Before / After</summary>
+          <div class="settings-grid">
+            <label>Brightness <input id="enhBrightness" type="range" min="-100" max="100" value="0" /></label>
+            <label>Contrast <input id="enhContrast" type="range" min="-100" max="100" value="0" /></label>
+            <label>Gamma <input id="enhGamma" type="range" min="0.3" max="3" step="0.1" value="1" /></label>
+            <label>Saturation <input id="enhSaturation" type="range" min="-100" max="100" value="0" /></label>
+            <label>White balance <input id="enhTemperature" type="range" min="-100" max="100" value="0" /></label>
+            <label>Sharpen <input id="enhSharpen" type="range" min="0" max="2" step="0.1" value="0" /></label>
+            <label>Resize max edge (0 = gốc) <input id="enhMaxEdge" type="number" min="0" max="6000" value="0" /></label>
+            <label>Rotate <select id="enhRotate"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+            <label><input id="enhFlipX" type="checkbox" /> Flip ngang</label>
+            <label><input id="enhFlipY" type="checkbox" /> Flip dọc</label>
+          </div>
+          <button id="enhPreviewBtn" class="btn btn-small btn-secondary" type="button">Xem Before / After</button>
+          <div id="enhPreview" class="enh-preview"></div>
+          <p class="capture-tip">Các chỉnh sửa chỉ áp dụng lên bản ảnh gửi vào queue; ảnh gốc giữ nguyên.</p>
+        </details>
+
         <!-- Chọn chế độ xử lý khi có từ 2 ảnh trở lên (TRELLIS) -->
         <div id="modeBox" class="mode-box hidden">
           <div class="mode-title">Chế độ xử lý nhiều ảnh:</div>
@@ -171,6 +232,26 @@
           </div>
         </div>
 
+        <details id="generationSettings" class="workbench-details">
+          <summary>Thiết lập tạo mô hình</summary>
+          <div class="settings-grid">
+            <label>Tên hiện vật <input id="artifactNameInput" type="text" placeholder="Tên hiện vật" maxlength="120" /></label>
+            <label>Preset <select id="generationPreset"><option value="balanced">Balanced</option><option value="fast">Fast</option><option value="high">High Quality</option><option value="custom">Custom</option></select></label>
+            <label>Seed <input id="seedInput" type="number" min="0" max="4294967295" value="1" /></label>
+            <label><input id="randomSeedInput" type="checkbox" /> Random seed</label>
+            <label>Best-of-N <input id="bestOfInput" type="number" min="1" max="8" value="1" /></label>
+            <label>Texture <select id="textureSizeInput"><option>512</option><option selected>1024</option><option>2048</option></select></label>
+            <label>Simplify ratio <input id="simplifyInput" type="number" min="0.5" max="0.98" step="0.01" value="0.95" /></label>
+            <label>Sparse steps <input id="sparseStepsInput" type="number" min="1" max="100" placeholder="Model default" /></label>
+            <label>Sparse guidance <input id="sparseGuidanceInput" type="number" min="0" max="20" step="0.1" placeholder="Model default" /></label>
+            <label>SLAT steps <input id="slatStepsInput" type="number" min="1" max="100" placeholder="Model default" /></label>
+            <label>SLAT guidance <input id="slatGuidanceInput" type="number" min="0" max="20" step="0.1" placeholder="Model default" /></label>
+            <label>Giữ kết quả trên backend (giờ) <input id="retentionInput" type="number" min="1" max="24" value="1" /></label>
+          </div>
+          <p class="capture-tip">Preset chỉ là cấu hình thử nghiệm; chất lượng phụ thuộc ảnh và mô hình. Kết quả trên Colab có thể mất khi runtime ngắt.</p>
+        </details>
+
+        <button id="addQueueBtn" class="btn btn-secondary btn-full" type="button">Thêm vào hàng đợi</button>
         <button id="processBtn" class="btn btn-primary btn-full" type="button" disabled>
           Process (Tạo mô hình 3D)
         </button>
@@ -194,9 +275,10 @@
         </div>
 
         <div class="studio-start-actions">
-          <input id="openGlbInput" type="file" accept=".glb,model/gltf-binary" hidden />
-          <button id="openGlbBtn" class="btn btn-secondary btn-small" type="button">Mở GLB từ máy</button>
+          <input id="openGlbInput" type="file" accept=".glb,model/gltf-binary" multiple hidden />
+          <button id="openGlbBtn" class="btn btn-secondary btn-small" type="button">Thêm GLB từ máy</button>
           <button id="sampleBtn" class="btn btn-ghost btn-small" type="button">Thử mẫu 3D</button>
+          <button id="studioFullscreenBtn" class="btn btn-ghost btn-small" type="button">Fullscreen</button>
         </div>
 
         <!-- Danh sách chuyển nhanh các kết quả khi chạy hàng loạt -->
@@ -213,6 +295,7 @@
 
         <div class="viewer-wrap">
           <div id="studioCanvas" class="studio-canvas"></div>
+          <img id="referenceOverlay" class="reference-overlay hidden" alt="Ảnh tham chiếu" />
           <div id="viewerEmpty" class="viewer-empty">
             Tạo mô hình từ ảnh, mở file GLB hoặc bấm “Thử mẫu 3D” để bắt đầu
           </div>
@@ -236,7 +319,11 @@
           <div class="export-actions">
             <button id="exportGlbBtn" class="btn btn-primary" type="button">Xuất GLB đã sửa</button>
             <button id="exportStlBtn" class="btn btn-secondary" type="button">Xuất STL đã sửa (mm)</button>
+            <button id="exportObjBtn" class="btn btn-secondary" type="button">Xuất OBJ mesh</button>
+            <button id="exportSelectedBtn" class="btn btn-secondary" type="button">Xuất object đã chọn</button>
+            <button id="exportScreenshotBtn" class="btn btn-ghost" type="button">Screenshot PNG</button>
           </div>
+          <div id="exportInfo" class="file-info"></div>
 
           <div id="originalDownloads" class="original-downloads">
             <div class="original-heading">Tải file gốc từ Colab</div>
@@ -261,7 +348,168 @@
           </div>
         </div>
       </section>
+
+      <aside class="card panel workbench-sidebar">
+        <details open><summary>Scene Objects</summary>
+          <div id="objectList" class="object-list"></div>
+          <div class="queue-actions">
+            <button id="objectDuplicateBtn" class="btn btn-small btn-ghost" type="button">Duplicate</button>
+            <button id="objectDeleteBtn" class="btn btn-small btn-ghost" type="button">Delete</button>
+            <button id="objectGroupBtn" class="btn btn-small btn-ghost" type="button">Group</button>
+            <button id="objectUngroupBtn" class="btn btn-small btn-ghost" type="button">Ungroup</button>
+            <button id="objectIsolateBtn" class="btn btn-small btn-ghost" type="button">Isolate</button>
+            <button id="objectFocusBtn" class="btn btn-small btn-ghost" type="button">Focus</button>
+          </div>
+        </details>
+        <details open><summary>Primitive Builder</summary>
+          <div class="settings-grid">
+            <label>Loại <select id="primitiveType"><option value="box">Box</option><option value="cylinder">Cylinder</option><option value="sphere">Sphere</option><option value="plane">Plane</option><option value="cone">Cone</option><option value="torus">Torus</option><option value="lathe">Lathe</option></select></label>
+            <label>Màu <input id="primitiveColor" type="color" value="#b4a891" /></label>
+            <label>Rộng / Ø (mm) <input id="primitiveWidth" type="number" min="1" value="100" /></label>
+            <label>Cao (mm) <input id="primitiveHeight" type="number" min="1" value="100" /></label>
+            <label>Sâu (mm) <input id="primitiveDepth" type="number" min="1" value="100" /></label>
+            <label>Segments <input id="primitiveSegments" type="number" min="3" max="128" value="32" /></label>
+          </div>
+          <button id="addPrimitiveBtn" class="btn btn-small btn-secondary" type="button">+ Thêm khối</button>
+        </details>
+        <details><summary>Transform & View</summary>
+          <div class="settings-grid">
+            <label>Tên <input id="objectNameInput" type="text" /></label>
+            <label>Space <select id="transformSpace"><option>world</option><option>local</option></select></label>
+            <label>X (mm) <input class="transform-number" data-transform="position" data-axis="x" type="number" step="1" /></label>
+            <label>Y (mm) <input class="transform-number" data-transform="position" data-axis="y" type="number" step="1" /></label>
+            <label>Z (mm) <input class="transform-number" data-transform="position" data-axis="z" type="number" step="1" /></label>
+            <label>Scale X <input class="transform-number" data-transform="scale" data-axis="x" type="number" step="0.01" /></label>
+            <label>Scale Y <input class="transform-number" data-transform="scale" data-axis="y" type="number" step="0.01" /></label>
+            <label>Scale Z <input class="transform-number" data-transform="scale" data-axis="z" type="number" step="0.01" /></label>
+            <label>Rotate X (°) <input class="transform-number" data-transform="rotation" data-axis="x" type="number" step="1" /></label>
+            <label>Rotate Y (°) <input class="transform-number" data-transform="rotation" data-axis="y" type="number" step="1" /></label>
+            <label>Rotate Z (°) <input class="transform-number" data-transform="rotation" data-axis="z" type="number" step="1" /></label>
+            <label>Grid snap (mm) <input id="gridSnapInput" type="number" min="0" value="0" /></label>
+            <label>Rotate snap (°) <input id="rotationSnapInput" type="number" min="0" value="0" /></label>
+          </div>
+          <div class="queue-actions">
+            <button id="autoCenterBtn" class="btn btn-small btn-ghost" type="button">Auto Center</button>
+            <button id="dropGroundBtn" class="btn btn-small btn-ghost" type="button">Drop to Ground</button>
+            <button id="resetTransformBtn" class="btn btn-small btn-ghost" type="button">Reset Transform</button>
+            <button id="resetOriginBtn" class="btn btn-small btn-ghost" type="button">Reset Origin</button>
+            <button class="btn btn-small btn-ghost" data-align="x" type="button">Align X</button>
+            <button class="btn btn-small btn-ghost" data-align="y" type="button">Align Y</button>
+            <button class="btn btn-small btn-ghost" data-align="z" type="button">Align Z</button>
+          </div>
+          <div class="settings-grid"><label>Camera <select id="cameraMode"><option value="perspective">Perspective</option><option value="orthographic">Orthographic</option></select></label>
+            <label>View <select id="cameraView"><option value="free">Free</option><option value="front">Front</option><option value="back">Back</option><option value="left">Left</option><option value="right">Right</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
+            <label>Display <select id="displayMode"><option value="texture">Texture</option><option value="solid">Solid</option><option value="wireframe">Wireframe</option><option value="normal">Normal</option><option value="xray">X-ray</option></select></label>
+            <label><input id="gridToggle" type="checkbox" checked /> Grid / Axes</label>
+          </div>
+        </details>
+        <details><summary>Ảnh tham chiếu & Đo đạc</summary>
+          <input id="referenceInput" type="file" accept="image/*" />
+          <label>Opacity <input id="referenceOpacity" type="range" min="0" max="100" value="45" /></label>
+          <label><input id="referenceSplit" type="checkbox" /> Split View</label>
+          <div class="queue-actions">
+            <button id="measureDistanceBtn" class="btn btn-small btn-ghost" type="button">Đo 2 điểm</button>
+            <button id="measureAngleBtn" class="btn btn-small btn-ghost" type="button">Đo góc 3 điểm</button>
+            <label>Khoảng cách thật (mm) <input id="referenceDistanceInput" type="number" min="0.1" value="100" /></label>
+            <button id="referenceScaleBtn" class="btn btn-small btn-secondary" type="button">Scale theo 2 điểm</button>
+          </div>
+          <div id="measurements" class="mesh-stats"></div>
+        </details>
+        <details><summary>Mesh Cut & Components</summary>
+          <div class="queue-actions">
+            <label>Chọn mesh <select id="meshSelectionMode"><option value="object">Object</option><option value="face">Face click</option><option value="box">Box faces</option><option value="lasso">Lasso faces</option></select></label>
+            <button id="meshDeleteFacesBtn" class="btn btn-small btn-ghost" type="button">Xóa faces đã chọn</button>
+          </div>
+          <div class="settings-grid">
+            <label>Trục cắt <select id="cutAxis"><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select></label>
+            <label>Vị trí (mm) <input id="cutOffset" type="number" value="0" step="1" /></label>
+            <label>Plane rotate X (°) <input id="cutRotateX" type="number" value="0" step="1" /></label>
+            <label>Plane rotate Y (°) <input id="cutRotateY" type="number" value="0" step="1" /></label>
+            <label>Plane rotate Z (°) <input id="cutRotateZ" type="number" value="0" step="1" /></label>
+            <label>Giữ phía <select id="cutSide"><option value="positive">Dương</option><option value="negative">Âm</option><option value="split">Tách hai phần</option></select></label>
+            <label><input id="cutCap" type="checkbox" /> Cap (mesh đơn giản)</label>
+          </div>
+          <button id="cutPreviewBtn" class="btn btn-small btn-ghost" type="button">Preview</button>
+          <button id="cutApplyBtn" class="btn btn-small btn-secondary" type="button">Apply Plane Cut</button>
+          <div class="settings-grid">
+            <label>Box min X (mm) <input id="boxMinX" type="number" value="-50" /></label>
+            <label>Box max X (mm) <input id="boxMaxX" type="number" value="50" /></label>
+            <label>Box min Y (mm) <input id="boxMinY" type="number" value="0" /></label>
+            <label>Box max Y (mm) <input id="boxMaxY" type="number" value="100" /></label>
+            <label>Box min Z (mm) <input id="boxMinZ" type="number" value="-50" /></label>
+            <label>Box max Z (mm) <input id="boxMaxZ" type="number" value="50" /></label>
+          </div>
+          <button id="boxCutBtn" class="btn btn-small btn-secondary" type="button">Apply Box Crop</button>
+          <div id="componentList" class="object-list"></div>
+          <button id="componentAnalyzeBtn" class="btn btn-small btn-ghost" type="button">Tìm components</button>
+          <button id="componentRemoveBtn" class="btn btn-small btn-ghost" type="button">Xóa component đã chọn</button>
+          <button id="componentKeepLargestBtn" class="btn btn-small btn-ghost" type="button">Giữ component lớn nhất</button>
+          <label>Xóa components nhỏ hơn (faces) <input id="componentThreshold" type="number" min="1" value="10" /></label>
+          <button id="componentRemoveSmallBtn" class="btn btn-small btn-ghost" type="button">Xóa theo ngưỡng</button>
+        </details>
+        <details><summary>Mesh Doctor</summary>
+          <button id="meshInspectBtn" class="btn btn-small btn-secondary" type="button">Inspect</button>
+          <div id="meshReport" class="mesh-report"></div>
+          <label><input id="meshCreateVersion" type="checkbox" checked /> Tạo bản sao trước khi sửa</label>
+          <div class="queue-actions">
+            <button id="meshNormalsBtn" class="btn btn-small btn-ghost" type="button">Fix Normals</button>
+            <button id="meshDegenerateBtn" class="btn btn-small btn-ghost" type="button">Remove Degenerate</button>
+            <button id="meshDuplicateBtn" class="btn btn-small btn-ghost" type="button">Remove Duplicate Faces</button>
+            <button id="meshMergeBtn" class="btn btn-small btn-ghost" type="button">Merge Vertices (giữ UV)</button>
+            <button id="meshSmoothBtn" class="btn btn-small btn-ghost" type="button">Laplacian Smooth</button>
+            <button id="meshTaubinBtn" class="btn btn-small btn-ghost" type="button">Taubin Smooth</button>
+            <button id="meshFillHolesBtn" class="btn btn-small btn-ghost" type="button">Fill Small Holes</button>
+          </div>
+          <label>Max edges mỗi lỗ <input id="meshHoleEdges" type="number" min="3" max="24" value="12" /></label>
+          <label>Reduction % <input id="meshReduction" type="number" min="1" max="70" value="30" /></label>
+          <button id="meshSimplifyBtn" class="btn btn-small btn-secondary" type="button">Tạo phiên bản giảm faces</button>
+        </details>
+        <details><summary>Material Editor</summary>
+          <div class="settings-grid">
+            <label>Base Color <input id="materialColor" type="color" value="#b4a891" /></label>
+            <label>Preset <select id="materialPreset"><option value="custom">Custom</option><option value="bronze">Bronze</option><option value="stone">Stone</option><option value="marble">Marble</option><option value="wood">Wood</option><option value="ceramic">Ceramic</option><option value="gold">Gold</option></select></label>
+            <label>Roughness <input id="materialRoughness" type="range" min="0" max="100" value="80" /></label>
+            <label>Metalness <input id="materialMetalness" type="range" min="0" max="100" value="0" /></label>
+            <label>Opacity <input id="materialOpacity" type="range" min="0" max="100" value="100" /></label>
+          </div>
+          <button id="materialApplyBtn" class="btn btn-small btn-secondary" type="button">Áp vật liệu</button>
+          <div class="settings-grid">
+            <label>Texture ảnh <input id="textureInput" type="file" accept="image/*" /></label>
+            <label>Mặt Box <select id="textureFace"><option value="all">Toàn bộ</option><option value="0">Phải +X</option><option value="1">Trái −X</option><option value="2">Trên +Y</option><option value="3">Dưới −Y</option><option value="4">Trước +Z</option><option value="5">Sau −Z</option></select></label>
+            <label>Texture rotation (°) <input id="textureRotation" type="number" value="0" step="1" /></label>
+            <label>Texture scale <input id="textureScale" type="number" min="0.1" max="10" step="0.1" value="1" /></label>
+            <label>Offset U <input id="textureOffsetU" type="number" step="0.01" value="0" /></label>
+            <label>Offset V <input id="textureOffsetV" type="number" step="0.01" value="0" /></label>
+          </div>
+          <button id="textureApplyBtn" class="btn btn-small btn-secondary" type="button">Áp texture</button>
+          <button id="textureTransformBtn" class="btn btn-small btn-ghost" type="button">Cập nhật UV transform</button>
+        </details>
+        <details><summary>Sculpt Brush</summary>
+          <div class="settings-grid">
+            <label>Brush <select id="sculptMode"><option value="off">Tắt</option><option value="smooth">Smooth</option><option value="inflate">Inflate</option><option value="deflate">Deflate</option><option value="flatten">Flatten</option></select></label>
+            <label>Radius (mm) <input id="sculptRadius" type="number" min="1" max="500" value="20" /></label>
+            <label>Strength <input id="sculptStrength" type="range" min="1" max="100" value="25" /></label>
+            <label><input id="sculptSymmetry" type="checkbox" /> Symmetry X</label>
+          </div>
+          <p class="capture-tip">Brush áp lên bản geometry mới và Undo được. Giới hạn 50.000 vertices mỗi mesh để giữ trình duyệt phản hồi.</p>
+        </details>
+      </aside>
     </main>
+    <section class="card queue-panel" id="queuePanel">
+      <details open>
+        <summary><strong>Generation Queue</strong> <span id="queueSummary">Chưa có job</span></summary>
+        <div class="queue-actions">
+          <button id="queueStartBtn" class="btn btn-primary btn-small" type="button">Start / Resume</button>
+          <button id="queuePauseBtn" class="btn btn-secondary btn-small" type="button">Pause</button>
+          <button id="queueRetryAllBtn" class="btn btn-ghost btn-small" type="button">Retry failed</button>
+          <button id="queueClearBtn" class="btn btn-ghost btn-small" type="button">Clear completed</button>
+          <button id="queueZipBtn" class="btn btn-secondary btn-small" type="button">Batch Export ZIP</button>
+          <label class="queue-cache"><input id="queueCacheToggle" type="checkbox" /> Lưu output vào máy khi job xong</label>
+        </div>
+        <p class="queue-note">Job đã upload tiếp tục chạy nếu đóng tab và Colab còn hoạt động. Job còn Pending cần mở web để được gửi. Pause chỉ dừng gửi job mới.</p>
+        <div id="queueList" class="queue-list"></div>
+      </details>
+    </section>
   </div>
 
   <script type="module" src="./app.js"></script>

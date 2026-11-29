@@ -1,11 +1,19 @@
 import { Studio } from "./studio.js";
+import * as THREE from "three";
 import { ImageRegionEditor } from "./image_editor.js";
 import { buildFramedArtwork } from "./frame_builder.js";
 import { buildSolidFromCanvases } from "./solid_builder.js";
 import { SOLID_PRESETS } from "./solid_math.mjs";
+import { GenerationQueue } from "./generation/queue.js";
+import { QueueUI } from "./generation/queue_ui.js";
+import { MultiMaskEditor } from "./mask_editor.js";
+import { enhanceFile } from "./image_adjustments.mjs";
+import { createZip } from "./generation/zip.mjs";
+import { readStoredZip } from "./generation/zip_reader.mjs";
+import { sanitizeFilename } from "./generation/queue_core.mjs";
 
 const STORAGE_KEY = "trellis_api_url";
-const MAX_IMAGES = 12;
+const MAX_IMAGES = 100;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 const apiUrlInput = document.getElementById("apiUrlInput");
@@ -78,8 +86,21 @@ let batchResults = []; // [{ label, job_id, status, step, extents_xyz, vertices,
 let activeResultIndex = -1;
 let isProcessing = false;
 let selectionToken = 0;
+const enhancements = new WeakMap();
+const viewLabels = new WeakMap();
+let enhancementPreviewUrls = [];
 const studio = new Studio(studioCanvas, updateStudioPanel);
 const regionEditor = new ImageRegionEditor(regionCanvas, updateEditorLabels);
+const maskEditor = new MultiMaskEditor(document.getElementById("maskCanvas"), renderMaskControls);
+const generationQueue = new GenerationQueue(getApiBase, () => {
+  queueUI?.render();
+  if (getApiBase() && !isNotebookLink(getApiBase())) {
+    if (generationQueue.connected && generationQueue.health?.model_loaded) setStatus("online", `Sẵn sàng (${generationQueue.health.gpu})`);
+    else if (generationQueue.connected) setStatus("", "Đang tải model...");
+    else setStatus("offline", "Mất kết nối backend");
+  }
+});
+let queueUI = null;
 
 function getApiBase() {
   return apiUrlInput.value.trim().replace(/\/+$/, "");
@@ -114,7 +135,7 @@ function setStatus(state, text) {
 }
 
 function showError(msg) {
-  errorBox.textContent = msg;
+  errorBox.textContent = typeof msg === "string" ? msg : msg instanceof Error ? msg.message : JSON.stringify(msg);
   errorBox.classList.remove("hidden");
 }
 
@@ -124,6 +145,7 @@ function hideError() {
 }
 
 function updateProcessBtnState() {
+  document.getElementById("addQueueBtn").disabled = isProcessing || selectedFiles.length === 0 || getWorkflowType() === "frame";
   const workflow = getWorkflowType();
   if (workflow === "frame") {
     const preset = getSolidPreset();
@@ -205,17 +227,20 @@ function syncSolidVisibility() {
 
 function syncEditorView() {
   const hasFiles = selectedFiles.length > 0;
+  document.getElementById("viewLabelRow").classList.toggle("hidden", !hasFiles);
   workflowBox.classList.toggle("hidden", !hasFiles);
   regionEditorBox.classList.toggle("hidden", !hasFiles);
   if (!hasFiles) {
     solidPresetBox.classList.add("hidden");
     modeBox.classList.add("hidden");
     regionEditor.setTarget(null, "crop");
+    maskEditor.setFile(null);
     updateProcessBtnState();
     return;
   }
 
   activeInputIndex = Math.max(0, Math.min(activeInputIndex, selectedFiles.length - 1));
+  document.getElementById("viewLabelSelect").value = viewLabels.get(selectedFiles[activeInputIndex]) || "unlabeled";
   const workflow = getWorkflowType();
   const editorMode = workflow === "frame" ? "quad" : "crop";
   const showMultiBox = workflow === "trellis" && selectedFiles.length >= 2;
@@ -227,6 +252,47 @@ function syncEditorView() {
   regionEditor.setTarget(selectedFiles[activeInputIndex], editorMode).catch((err) => {
     showError(err.message || "Không tải được ảnh vào trình chỉnh vùng.");
   });
+  maskEditor.setFile(selectedFiles[activeInputIndex]).catch((err) => showError(err.message));
+  syncEnhancementControls();
+}
+
+const ENH_FIELDS = ["Brightness", "Contrast", "Gamma", "Saturation", "Temperature", "Sharpen", "MaxEdge", "Rotate", "FlipX", "FlipY"];
+function readEnhancementControls() {
+  return Object.fromEntries(ENH_FIELDS.map((name) => {
+    const input = document.getElementById(`enh${name}`);
+    return [name[0].toLowerCase() + name.slice(1), input.type === "checkbox" ? input.checked : Number(input.value)];
+  }));
+}
+function syncEnhancementControls() {
+  const settings = enhancements.get(selectedFiles[activeInputIndex]);
+  for (const name of ENH_FIELDS) {
+    const input = document.getElementById(`enh${name}`);
+    const key = name[0].toLowerCase() + name.slice(1);
+    const value = settings?.[key] ?? (name === "Gamma" ? 1 : name.startsWith("Flip") ? false : 0);
+    if (input.type === "checkbox") input.checked = value;
+    else input.value = value;
+  }
+}
+async function prepareInputFile(file) {
+  const masked = await maskEditor.exportForFile(file);
+  const prepared = masked || await regionEditor.exportCroppedFile(file);
+  const settings = enhancements.get(file);
+  if (!settings || Object.entries(settings).every(([key, value]) => value === 0 || value === false || (key === "gamma" && value === 1))) return prepared;
+  return enhanceFile(prepared, settings);
+}
+
+function renderMaskControls() {
+  const select = document.getElementById("maskSelect");
+  select.replaceChildren();
+  for (const mask of maskEditor.masks) {
+    const option = document.createElement("option");
+    option.value = mask.id;
+    option.textContent = mask.name;
+    select.appendChild(option);
+  }
+  select.value = maskEditor.active?.id || "";
+  document.getElementById("maskNameInput").value = maskEditor.active?.name || "";
+  document.getElementById("maskColorInput").value = maskEditor.active?.color || "#ef4444";
 }
 
 function renderThumbnails() {
@@ -259,6 +325,19 @@ function renderThumbnails() {
 
     const item = document.createElement("div");
     item.className = "thumb-item" + (selectedFiles.length > 1 && idx === activeInputIndex ? " active" : "");
+    item.draggable = true;
+    item.ondragstart = (event) => event.dataTransfer.setData("text/plain", String(idx));
+    item.ondragover = (event) => event.preventDefault();
+    item.ondrop = (event) => {
+      event.preventDefault(); event.stopPropagation();
+      const from = Number(event.dataTransfer.getData("text/plain"));
+      if (!Number.isInteger(from) || from < 0 || from >= selectedFiles.length) return;
+      const activeFile = selectedFiles[activeInputIndex];
+      const [moved] = selectedFiles.splice(from, 1);
+      selectedFiles.splice(idx, 0, moved);
+      activeInputIndex = selectedFiles.indexOf(activeFile);
+      renderThumbnails();
+    };
 
     const img = document.createElement("img");
     img.src = url;
@@ -287,6 +366,9 @@ function renderThumbnails() {
     });
 
     item.appendChild(img);
+    const label = document.createElement("small");
+    label.textContent = viewLabels.get(file) || `${idx + 1}`;
+    item.appendChild(label);
     item.appendChild(removeBtn);
     thumbGrid.appendChild(item);
   });
@@ -314,12 +396,12 @@ function addFiles(fileList) {
   hideError();
   const spaceLeft = MAX_IMAGES - selectedFiles.length;
   if (spaceLeft <= 0) {
-    showError(`Chỉ hỗ trợ tối đa ${MAX_IMAGES} ảnh.`);
+    showError(`Chỉ chọn tối đa ${MAX_IMAGES} ảnh cùng lúc.`);
     return;
   }
   selectedFiles.push(...incoming.slice(0, spaceLeft));
   if (incoming.length > spaceLeft) {
-    showError(`Đã lấy ${spaceLeft} ảnh đầu tiên (giới hạn tối đa ${MAX_IMAGES} ảnh).`);
+    showError(`Đã lấy ${spaceLeft} ảnh đầu tiên (giới hạn chọn ${MAX_IMAGES} ảnh cùng lúc).`);
   }
   renderThumbnails();
 }
@@ -355,17 +437,55 @@ async function checkServer() {
 }
 
 function updateStudioPanel() {
+  renderObjectList();
   const dimensions = studio.getDimensionsMm();
-  studioToolbar.classList.toggle("hidden", !dimensions);
+  studioToolbar.classList.toggle("hidden", !studio.hasModel() && !studio.canUndo());
+  undoBtn.disabled = !studio.canUndo();
+  redoBtn.disabled = !studio.canRedo();
   if (!dimensions) return;
   dimensionInputs.forEach((input, axis) => {
     if (document.activeElement !== input) input.value = dimensions[axis].toFixed(1);
   });
-  undoBtn.disabled = !studio.canUndo();
-  redoBtn.disabled = !studio.canRedo();
   toolButtons.forEach((button) => {
     button.classList.toggle("active", button.dataset.tool === studio.mode);
   });
+  const object = studio.getSelected();
+  if (object) {
+    document.getElementById("objectNameInput").value = object.name;
+    for (const input of document.querySelectorAll(".transform-number")) {
+      if (document.activeElement === input) continue;
+      const { transform, axis } = input.dataset;
+      const value = object[transform][axis];
+      input.value = transform === "position" ? (value * 1000).toFixed(1)
+        : transform === "rotation" ? (value * 180 / Math.PI).toFixed(1) : value.toFixed(3);
+    }
+    const size = new THREE.Box3().setFromObject(object).getSize(new THREE.Vector3()).multiplyScalar(1000);
+    document.getElementById("measurements").textContent = `Bounding box: ${size.x.toFixed(1)} × ${size.y.toFixed(1)} × ${size.z.toFixed(1)} mm`;
+  }
+}
+
+function renderObjectList() {
+  const list = document.getElementById("objectList");
+  list.replaceChildren();
+  for (const object of studio.getObjects()) {
+    const row = document.createElement("div");
+    row.className = "object-row" + (studio.selectedIds.has(object.userData.workbenchId) ? " active" : "");
+    let depth = 0, parent = object.parent;
+    while (parent && parent !== studio.root) { if (parent.userData.workbenchId) depth += 1; parent = parent.parent; }
+    row.style.paddingLeft = `${5 + depth * 16}px`;
+    const visibility = document.createElement("button");
+    visibility.textContent = object.visible ? "👁" : "○";
+    visibility.title = "Ẩn / hiện";
+    visibility.onclick = (event) => { event.stopPropagation(); studio.select(object.userData.workbenchId); studio.setSelectedVisible(!object.visible); };
+    const lock = document.createElement("button");
+    lock.textContent = object.userData.locked ? "🔒" : "🔓";
+    lock.title = "Khóa / mở";
+    lock.onclick = (event) => { event.stopPropagation(); studio.select(object.userData.workbenchId); studio.setSelectedLocked(!object.userData.locked); };
+    const name = document.createElement("span"); name.textContent = object.name;
+    row.append(visibility, lock, name);
+    row.onclick = (event) => studio.select(object.userData.workbenchId, event.ctrlKey || event.metaKey);
+    list.appendChild(row);
+  }
 }
 
 function renderBatchTabs() {
@@ -434,10 +554,8 @@ function leaveCurrentResult() {
 async function openLocalGlb(file) {
   leaveCurrentResult();
   const requestId = ++selectionToken;
-  studio.clear();
   viewerEmpty.textContent = "Đang mở file GLB...";
   viewerEmpty.classList.remove("hidden");
-  resultSection.classList.add("hidden");
   try {
     const loaded = await studio.loadFromFile(file);
     if (!loaded || requestId !== selectionToken) return;
@@ -466,56 +584,6 @@ function openSample() {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function submitAndPollJob(api, filesToSend, label, resultIdx, multiAlgo = "stochastic") {
-  const fd = new FormData();
-  filesToSend.forEach((f) => fd.append("files", f));
-  if (filesToSend.length > 1 && multiAlgo) {
-    fd.append("multi_algo", multiAlgo);
-  }
-
-  const createRes = await fetch(`${api}/jobs`, { method: "POST", body: fd });
-  if (!createRes.ok) {
-    const errData = await createRes.json().catch(() => ({}));
-    throw new Error(errData.detail || `Lỗi tạo job (HTTP ${createRes.status})`);
-  }
-
-  const { job_id } = await createRes.json();
-  batchResults[resultIdx].job_id = job_id;
-  batchResults[resultIdx].api = api;
-
-  while (true) {
-    await sleep(1500);
-    const pollRes = await fetch(`${api}/jobs/${job_id}`);
-    if (!pollRes.ok) throw new Error(`Lỗi kiểm tra tiến độ (HTTP ${pollRes.status})`);
-    const job = await pollRes.json();
-
-    batchResults[resultIdx].status = job.status;
-    batchResults[resultIdx].step = job.step;
-    progressText.textContent =
-      batchResults.length > 1
-        ? `[${label}] ${job.step || "Đang xử lý..."}`
-        : job.step || "Đang xử lý...";
-
-    if (job.status === "done") {
-      batchResults[resultIdx].extents_xyz = job.extents_xyz;
-      batchResults[resultIdx].vertices = job.vertices;
-      batchResults[resultIdx].faces = job.faces;
-      if (activeResultIndex === -1) {
-        selectResult(resultIdx);
-      } else {
-        renderBatchTabs();
-      }
-      return;
-    }
-
-    if (job.status === "error") {
-      batchResults[resultIdx].error = job.error || "Xử lý thất bại";
-      renderBatchTabs();
-      throw new Error(batchResults[resultIdx].error);
-    }
-  }
 }
 
 async function createOfflineSolidModel() {
@@ -585,73 +653,77 @@ async function startProcess() {
     await createOfflineSolidModel();
     return;
   }
+  await addSelectedToQueue(true);
+}
 
-  const api = getApiBase();
-  if (!api) return;
-  if (isNotebookLink(api)) {
-    showError("Hãy dán link API https://...trycloudflare.com từ Cell 3, không dán link notebook Colab.");
-    return;
-  }
+function generationConfig() {
+  const value = (id) => document.getElementById(id).value;
+  const optional = (id) => value(id) === "" ? null : Number(value(id));
+  const preset = value("generationPreset");
+  const presets = { fast: [8, 8], high: [30, 30], balanced: [null, null], custom: [null, null] };
+  const [defaultSparse, defaultSlat] = presets[preset];
+  return {
+    multiAlgo: getMultiAlgo(), seed: Number(value("seedInput")),
+    randomSeed: document.getElementById("randomSeedInput").checked,
+    textureSize: Number(value("textureSizeInput")), simplify: Number(value("simplifyInput")),
+    sparseSteps: optional("sparseStepsInput") ?? defaultSparse,
+    sparseGuidance: optional("sparseGuidanceInput"),
+    slatSteps: optional("slatStepsInput") ?? defaultSlat,
+    slatGuidance: optional("slatGuidanceInput"),
+    retentionHours: Number(value("retentionInput")),
+  };
+}
 
-  localStorage.setItem(STORAGE_KEY, api);
-  hideError();
+async function addSelectedToQueue(start = false) {
+  if (isProcessing || getWorkflowType() !== "trellis" || !selectedFiles.length) return;
   isProcessing = true;
   updateProcessBtnState();
-
-  const mode = selectedFiles.length === 1 ? "single" : getSelectedMode();
-  selectionToken += 1;
-  studio.clear();
-  batchResults = [];
-  activeResultIndex = -1;
-  resultSection.classList.add("hidden");
-  viewerEmpty.textContent = "Mô hình 3D sẽ hiển thị tại đây sau khi xử lý xong";
-  viewerEmpty.classList.remove("hidden");
-
+  hideError();
   progressBox.classList.remove("hidden");
-  progressText.textContent = "Đang chuẩn bị ảnh tải lên Colab...";
-
+  progressText.textContent = "Đang lưu ảnh đã cắt vào hàng đợi...";
   try {
-    const preparedFiles = await Promise.all(
-      selectedFiles.map((file) => regionEditor.exportCroppedFile(file))
-    );
-    const oversized = preparedFiles.find((f) => f.size > MAX_FILE_BYTES);
-    if (oversized) {
-      throw new Error(`Ảnh sau khi cắt (${oversized.name}) vượt quá 10 MB.`);
-    }
-
-    if (mode === "batch") {
-      batchResults = preparedFiles.map((f, i) => ({
-        label: `Ảnh ${i + 1}`,
-        job_id: null,
-        status: "queued",
-        step: "Đang chờ...",
-      }));
-      renderBatchTabs();
-
-      const errors = [];
-      for (let i = 0; i < preparedFiles.length; i++) {
-        try {
-          await submitAndPollJob(api, [preparedFiles[i]], `Ảnh ${i + 1}`, i);
-        } catch (err) {
-          errors.push(`Ảnh ${i + 1}: ${err.message}`);
-        }
+    const files = await Promise.all(selectedFiles.map(prepareInputFile));
+    const oversized = files.find((file) => file.size > MAX_FILE_BYTES);
+    if (oversized) throw new Error(`${oversized.name} vượt quá 10 MB sau khi cắt.`);
+    const config = generationConfig();
+    const name = document.getElementById("artifactNameInput").value.trim();
+    const batch = files.length > 1 && getSelectedMode() === "batch";
+    if (!batch && files.length > 12) throw new Error("Multi-view hỗ trợ tối đa 12 ảnh mỗi job. Chọn Batch để tạo job riêng.");
+    const count = Math.max(1, Math.min(8, Number(document.getElementById("bestOfInput").value) || 1));
+    for (let n = 0; n < count; n += 1) {
+      const seed = config.randomSeed ? crypto.getRandomValues(new Uint32Array(1))[0] : config.seed + n;
+      if (batch) {
+        for (let i = 0; i < files.length; i += 1) await generationQueue.add(name || files[i].name.replace(/\.[^.]+$/, ""), [files[i]], { ...config, seed, viewLabels: [viewLabels.get(selectedFiles[i]) || "unlabeled"] });
+      } else {
+        await generationQueue.add(`${name || files[0].name.replace(/\.[^.]+$/, "")}${count > 1 ? ` seed ${seed}` : ""}`, files, { ...config, seed, viewLabels: selectedFiles.map((file) => viewLabels.get(file) || "unlabeled") });
       }
-      if (errors.length > 0) {
-        showError(errors.join(" | "));
-      }
-    } else {
-      const label = preparedFiles.length > 1 ? `Gộp ${preparedFiles.length} ảnh` : preparedFiles[0].name;
-      batchResults = [{ label, job_id: null, status: "queued", step: "Đang chờ..." }];
-      renderBatchTabs();
-      await submitAndPollJob(api, preparedFiles, label, 0, getMultiAlgo());
     }
-  } catch (err) {
-    showError(err.message || "Có lỗi xảy ra khi xử lý.");
+    if (start) await generationQueue.start();
+    document.getElementById("queuePanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (error) {
+    showError(error.message || "Không thêm được job vào queue.");
   } finally {
-    isProcessing = false;
     progressBox.classList.add("hidden");
+    isProcessing = false;
     updateProcessBtnState();
   }
+}
+
+async function openQueueResult(job) {
+  leaveCurrentResult();
+  const url = `${job.api}/jobs/${job.backendId}/download/glb`;
+  if (job.localResults?.glb) {
+    await studio.loadFromFile(new File([job.localResults.glb], `${job.name}.glb`), { name: job.name, initialHeightMm: 100 });
+  } else {
+    await studio.loadFromUrl(url, { name: job.name, initialHeightMm: 100, add: true });
+  }
+  batchResults = [{ label: job.name, job_id: job.backendId, api: job.api, status: "done" }];
+  activeResultIndex = 0;
+  viewerEmpty.classList.add("hidden");
+  resultSection.classList.remove("hidden");
+  originalDownloads.classList.toggle("hidden", !job.backendId || !job.api);
+  meshStats.textContent = `${job.name} • ${job.vertices || "?"} đỉnh • ${job.faces || "?"} mặt`;
+  updateStudioPanel();
 }
 
 function downloadFormat(fmt) {
@@ -666,6 +738,108 @@ function downloadFormat(fmt) {
   document.body.appendChild(a);
   a.click();
   a.remove();
+}
+
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a"); a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+function recordExport(format, blob) {
+  if (blob) document.getElementById("exportInfo").textContent = `${format}: ${(blob.size / 1024).toFixed(1)} KB thực tế`;
+}
+
+async function saveProject() {
+  const entries = [];
+  const manifest = { version: 1, createdAt: new Date().toISOString(), images: [], masks: [], jobs: [], scene: studio.hasModel() ? "scene.glb" : null };
+  if (studio.hasModel()) entries.push({ name: "scene.glb", data: await studio.sceneGlb() });
+  for (let i = 0; i < selectedFiles.length; i += 1) {
+    const file = selectedFiles[i];
+    const path = `images/${i}_${sanitizeFilename(file.name)}`;
+    entries.push({ name: path, data: file });
+    manifest.images.push({ path, name: file.name, type: file.type, enhancement: enhancements.get(file) || null,
+      viewLabel: viewLabels.get(file) || "unlabeled", region: regionEditor.getState(file) });
+    const state = maskEditor.files.get(file);
+    if (state) for (let j = 0; j < state.masks.length; j += 1) {
+      const mask = state.masks[j];
+      const maskPath = `masks/${i}_${j}.png`;
+      const blob = await new Promise((resolve) => mask.canvas.toBlob(resolve, "image/png"));
+      entries.push({ name: maskPath, data: blob });
+      manifest.masks.push({ imageIndex: i, path: maskPath, name: mask.name, color: mask.color, visible: mask.visible });
+    }
+  }
+  for (const job of generationQueue.jobs) {
+    const record = { id: job.id, name: job.name, status: job.status, mode: job.mode, multiAlgo: job.multiAlgo,
+      seed: job.seed, textureSize: job.textureSize, simplify: job.simplify, sparseSteps: job.sparseSteps,
+      sparseGuidance: job.sparseGuidance, slatSteps: job.slatSteps, slatGuidance: job.slatGuidance,
+      retentionHours: job.retentionHours, outputs: [], files: [] };
+    for (let i = 0; i < job.files.length; i += 1) {
+      const file = job.files[i];
+      const path = `jobs/${job.id}/input_${i}.png`;
+      entries.push({ name: path, data: file });
+      record.files.push({ path, name: file.name, type: file.type });
+    }
+    if (job.status === "completed") for (const format of job.outputs) {
+      try {
+        const path = `jobs/${job.id}/model.${format}`;
+        entries.push({ name: path, data: await generationQueue.download(job.id, format) });
+        record.outputs.push({ path, format });
+      } catch (error) {
+        record.outputWarning = `Không tải được ${format}: ${error.message}`;
+      }
+    }
+    manifest.jobs.push(record);
+  }
+  entries.unshift({ name: "manifest.json", data: new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }) });
+  const zip = await createZip(entries);
+  saveBlob(zip, "image-to-3d-project.zip");
+  try { await generationQueue.store.setting("lastProject", zip); }
+  catch (error) { showError(`ZIP đã tải xuống nhưng IndexedDB không đủ chỗ: ${error.message}`); }
+}
+
+async function openProject(file) {
+  await generationQueue.pause();
+  const entries = await readStoredZip(file);
+  const manifest = JSON.parse(await entries.get("manifest.json").text());
+  if (manifest.version !== 1) throw new Error("Phiên bản project chưa hỗ trợ.");
+  if (manifest.scene && entries.has(manifest.scene)) {
+    await studio.loadSceneGlb(entries.get(manifest.scene));
+    viewerEmpty.classList.add("hidden"); resultSection.classList.remove("hidden");
+    originalDownloads.classList.add("hidden"); updateStudioPanel();
+  }
+  selectedFiles = manifest.images.map((image) => {
+    const blob = entries.get(image.path);
+    if (!blob) throw new Error(`Thiếu ảnh ${image.path}`);
+    return new File([blob], image.name, { type: image.type });
+  });
+  manifest.images.forEach((image, index) => {
+    if (image.enhancement) enhancements.set(selectedFiles[index], image.enhancement);
+    viewLabels.set(selectedFiles[index], image.viewLabel || "unlabeled");
+    if (image.region) Object.assign(regionEditor.getState(selectedFiles[index]), image.region);
+  });
+  renderThumbnails();
+  for (const mask of manifest.masks || []) {
+    const blob = entries.get(mask.path);
+    if (blob) await maskEditor.restoreMask(selectedFiles[mask.imageIndex], blob, mask);
+  }
+  await maskEditor.setFile(selectedFiles[activeInputIndex] || null);
+  for (const saved of manifest.jobs || []) {
+    if (generationQueue.jobs.some((job) => job.id === saved.id || job.sourceProjectId === saved.id)) continue;
+    const files = saved.files.map((item) => {
+      const blob = entries.get(item.path);
+      if (!blob) throw new Error(`Thiếu ảnh job: ${item.path}`);
+      return new File([blob], item.name, { type: item.type });
+    });
+    const job = await generationQueue.add(saved.name, files, saved);
+    await generationQueue.update(job.id, { sourceProjectId: saved.id });
+    const localResults = {};
+    for (const item of saved.outputs) localResults[item.format] = entries.get(item.path);
+    if (saved.status === "completed" && localResults.glb) {
+      await generationQueue.update(job.id, { status: "completed", step: "Khôi phục từ project ZIP", outputs: Object.keys(localResults), localResults, finishedAt: Date.now() });
+    } else if (saved.status !== "pending") {
+      await generationQueue.update(job.id, { status: "interrupted", step: "Cần gửi lại từ ảnh đã lưu", error: saved.outputWarning || null });
+    }
+  }
 }
 
 // Event listeners
@@ -690,6 +864,10 @@ copyShareBtn.addEventListener("click", async () => {
 imageInput.addEventListener("change", (e) => {
   addFiles(e.target.files);
   imageInput.value = "";
+});
+document.getElementById("viewLabelSelect").addEventListener("change", (event) => {
+  const file = selectedFiles[activeInputIndex];
+  if (file) { viewLabels.set(file, event.target.value); renderThumbnails(); }
 });
 addMoreBtn.addEventListener("click", () => imageInput.click());
 clearAllBtn.addEventListener("click", () => {
@@ -721,12 +899,101 @@ processModeInputs.forEach((input) => {
   input.addEventListener("change", () => syncEditorView());
 });
 resetRegionBtn.addEventListener("click", () => regionEditor.resetActive());
+document.getElementById("maskNewBtn").addEventListener("click", () => {
+  try { maskEditor.addMask(); } catch (error) { showError(error.message); }
+});
+document.getElementById("maskSelect").addEventListener("change", (event) => maskEditor.select(event.target.value));
+document.getElementById("maskNameInput").addEventListener("change", (event) => {
+  if (maskEditor.active) { maskEditor.active.name = event.target.value.trim() || "Vùng"; renderMaskControls(); }
+});
+document.getElementById("maskColorInput").addEventListener("input", (event) => {
+  if (maskEditor.active) { maskEditor.active.color = event.target.value; maskEditor.active.tintCanvas = null; maskEditor.render(); }
+});
+document.querySelectorAll("[data-mask-tool]").forEach((button) => button.addEventListener("click", () => {
+  maskEditor.setTool(button.dataset.maskTool);
+  document.querySelectorAll("[data-mask-tool]").forEach((item) => item.classList.toggle("btn-secondary", item === button));
+}));
+document.getElementById("maskBrushSize").addEventListener("input", (event) => { maskEditor.brushSize = Number(event.target.value); });
+for (const [id, method] of [["maskInvertBtn", "invert"], ["maskFeatherBtn", "feather"], ["maskExpandBtn", "morphology"], ["maskShrinkBtn", "morphology"], ["maskUndoBtn", "undo"], ["maskRedoBtn", "redo"], ["maskResetBtn", "reset"]]) {
+  document.getElementById(id).addEventListener("click", () => {
+    if (method === "morphology") maskEditor.morphology(id === "maskExpandBtn" ? "expand" : "shrink", 1);
+    else maskEditor[method]();
+  });
+}
+document.getElementById("maskExportBtn").addEventListener("click", async () => {
+  try {
+    const file = await maskEditor.exportMaskFile(maskEditor.active, true);
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a"); a.href = url; a.download = file.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  } catch (error) { showError(error.message); }
+});
+document.getElementById("maskQueueBtn").addEventListener("click", async () => {
+  try {
+    const mask = maskEditor.active;
+    const file = await maskEditor.exportMaskFile(mask, true);
+    await generationQueue.add(mask.name, [file], { ...generationConfig(), mask: { id: mask.id, name: mask.name, source: maskEditor.file?.name } });
+    document.getElementById("queuePanel").scrollIntoView({ behavior: "smooth" });
+  } catch (error) { showError(error.message); }
+});
+let rembgPreview = null;
+let rembgPreviewUrl = null;
+document.getElementById("rembgPreviewBtn").addEventListener("click", async () => {
+  const file = selectedFiles[activeInputIndex];
+  const api = getApiBase();
+  if (!file || !api || isNotebookLink(api)) return showError("Hãy chọn ảnh và kết nối API Colab trước.");
+  const button = document.getElementById("rembgPreviewBtn");
+  button.disabled = true;
+  try {
+    const form = new FormData(); form.append("file", file);
+    const response = await fetch(`${api}/images/remove-background`, { method: "POST", body: form, signal: AbortSignal.timeout(180000) });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}));
+      throw new Error(typeof detail.detail === "string" ? detail.detail : JSON.stringify(detail.detail || detail) || `HTTP ${response.status}`);
+    }
+    rembgPreview = { file, blob: await response.blob() };
+    if (rembgPreviewUrl) URL.revokeObjectURL(rembgPreviewUrl);
+    rembgPreviewUrl = URL.createObjectURL(rembgPreview.blob);
+    const image = document.getElementById("rembgPreviewImage"); image.src = rembgPreviewUrl; image.classList.remove("hidden");
+    document.getElementById("rembgApplyBtn").disabled = false;
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+});
+document.getElementById("rembgApplyBtn").addEventListener("click", async () => {
+  try {
+    if (!rembgPreview || rembgPreview.file !== selectedFiles[activeInputIndex]) throw new Error("Hãy xem trước mask cho ảnh đang chọn.");
+    await maskEditor.importAlpha(rembgPreview.blob);
+  } catch (error) { showError(error.message); }
+});
+for (const name of ENH_FIELDS) document.getElementById(`enh${name}`).addEventListener("input", () => {
+  const file = selectedFiles[activeInputIndex];
+  if (file) enhancements.set(file, readEnhancementControls());
+});
+document.getElementById("enhPreviewBtn").addEventListener("click", async () => {
+  const file = selectedFiles[activeInputIndex];
+  if (!file) return showError("Hãy chọn ảnh trước.");
+  try {
+    enhancementPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+    const before = URL.createObjectURL(file);
+    const after = URL.createObjectURL(await enhanceFile(file, readEnhancementControls(), 600));
+    enhancementPreviewUrls = [before, after];
+    const panel = document.getElementById("enhPreview");
+    panel.replaceChildren();
+    for (const [label, url] of [["Before", before], ["After", after]]) {
+      const item = document.createElement("figure");
+      const img = document.createElement("img"); img.src = url; img.alt = label;
+      const caption = document.createElement("figcaption"); caption.textContent = label;
+      item.append(img, caption); panel.appendChild(item);
+    }
+  } catch (error) { showError(error.message); }
+});
 window.addEventListener("resize", () => regionEditor.render());
+window.addEventListener("resize", () => maskEditor.render());
 processBtn.addEventListener("click", startProcess);
+document.getElementById("addQueueBtn").addEventListener("click", () => addSelectedToQueue(false));
 openGlbBtn.addEventListener("click", () => openGlbInput.click());
-openGlbInput.addEventListener("change", (event) => {
-  const file = event.target.files[0];
-  if (file) openLocalGlb(file);
+openGlbInput.addEventListener("change", async (event) => {
+  for (const file of event.target.files) await openLocalGlb(file);
   openGlbInput.value = "";
 });
 sampleBtn.addEventListener("click", openSample);
@@ -750,18 +1017,269 @@ dimensionInputs.forEach((input) => {
 });
 exportGlbBtn.addEventListener("click", async () => {
   try {
-    await studio.exportGlb();
+    recordExport("GLB", await studio.exportGlb());
   } catch (error) {
     showError(`Không xuất được GLB: ${error.message}`);
   }
 });
 exportStlBtn.addEventListener("click", () => {
   try {
-    studio.exportStl();
+    recordExport("STL", studio.exportStl());
   } catch (error) {
     showError(`Không xuất được STL: ${error.message}`);
   }
 });
+document.getElementById("exportObjBtn").addEventListener("click", () => {
+  try { recordExport("OBJ", studio.exportObj()); } catch (error) { showError(error.message); }
+});
+document.getElementById("exportSceneBtn").addEventListener("click", async () => {
+  try { const blob = await studio.sceneGlb(); saveBlob(blob, "workbench_scene.glb"); recordExport("Scene GLB", blob); }
+  catch (error) { showError(error.message); }
+});
+document.getElementById("exportSelectedBtn").addEventListener("click", async () => {
+  try { const blob = await studio.sceneGlb(true); saveBlob(blob, `${sanitizeFilename(studio.getSelected()?.name)}.glb`); recordExport("Selected GLB", blob); }
+  catch (error) { showError(error.message); }
+});
+document.getElementById("exportScreenshotBtn").addEventListener("click", async () => {
+  try { const blob = await studio.screenshot(); saveBlob(blob, "workbench_view.png"); recordExport("Screenshot", blob); }
+  catch (error) { showError(error.message); }
+});
+document.getElementById("saveProjectBtn").addEventListener("click", () => saveProject().catch((error) => showError(error.message)));
+document.getElementById("openProjectBtn").addEventListener("click", () => document.getElementById("openProjectInput").click());
+document.getElementById("restoreProjectBtn").addEventListener("click", async () => {
+  try {
+    const zip = await generationQueue.store.setting("lastProject");
+    if (!zip) throw new Error("Chưa có project lưu local. Hãy dùng Save Project ZIP trước.");
+    await openProject(zip);
+  } catch (error) { showError(error.message); }
+});
+document.getElementById("openProjectInput").addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  if (file) openProject(file).catch((error) => showError(error.message));
+  event.target.value = "";
+});
+document.getElementById("studioFullscreenBtn").addEventListener("click", () => {
+  document.querySelector(".viewer-wrap").requestFullscreen().catch((error) => showError(error.message));
+});
+for (const [id, method] of [["objectDuplicateBtn", "duplicateSelected"], ["objectDeleteBtn", "deleteSelected"],
+  ["objectGroupBtn", "groupSelected"], ["objectUngroupBtn", "ungroupSelected"], ["objectIsolateBtn", "isolateSelected"],
+  ["objectFocusBtn", "fitView"], ["autoCenterBtn", "autoCenter"], ["dropGroundBtn", "dropToGround"],
+  ["resetTransformBtn", "resetTransform"], ["resetOriginBtn", "resetOrigin"]]) {
+  document.getElementById(id).addEventListener("click", () => {
+    try { studio[method](); } catch (error) { showError(error.message); }
+  });
+}
+document.getElementById("objectNameInput").addEventListener("change", (event) => studio.renameSelected(event.target.value));
+document.getElementById("addPrimitiveBtn").addEventListener("click", () => {
+  try {
+    studio.addPrimitive(document.getElementById("primitiveType").value, {
+      width: document.getElementById("primitiveWidth").value,
+      height: document.getElementById("primitiveHeight").value,
+      depth: document.getElementById("primitiveDepth").value,
+      segments: document.getElementById("primitiveSegments").value,
+      color: document.getElementById("primitiveColor").value,
+    });
+    viewerEmpty.classList.add("hidden");
+    resultSection.classList.remove("hidden");
+    originalDownloads.classList.add("hidden");
+    meshStats.textContent = "Primitive trên trình duyệt • không cần Colab";
+  } catch (error) { showError(error.message); }
+});
+for (const input of document.querySelectorAll(".transform-number")) input.addEventListener("change", () => {
+  const object = studio.getSelected();
+  if (!object) return;
+  const { transform, axis } = input.dataset;
+  const value = Number(input.value);
+  if (!Number.isFinite(value)) return showError("Giá trị transform không hợp lệ.");
+  object[transform][axis] = transform === "position" ? value / 1000 : transform === "rotation" ? value * Math.PI / 180 : value;
+  studio.pushHistory();
+});
+document.getElementById("transformSpace").addEventListener("change", (event) => studio.setSpace(event.target.value));
+for (const id of ["gridSnapInput", "rotationSnapInput"]) document.getElementById(id).addEventListener("change", () =>
+  studio.setSnap(Number(document.getElementById("gridSnapInput").value), Number(document.getElementById("rotationSnapInput").value)));
+document.querySelectorAll("[data-align]").forEach((button) => button.addEventListener("click", () => studio.alignSelected(button.dataset.align)));
+document.getElementById("cameraMode").addEventListener("change", (event) => studio.setCameraMode(event.target.value));
+document.getElementById("cameraView").addEventListener("change", (event) => studio.setView(event.target.value));
+document.getElementById("displayMode").addEventListener("change", (event) => studio.setDisplayMode(event.target.value));
+document.getElementById("gridToggle").addEventListener("change", (event) => studio.setGridVisible(event.target.checked));
+let referenceUrl = null;
+document.getElementById("referenceInput").addEventListener("change", (event) => {
+  if (referenceUrl) URL.revokeObjectURL(referenceUrl);
+  const file = event.target.files[0];
+  if (!file) return;
+  referenceUrl = URL.createObjectURL(file);
+  const image = document.getElementById("referenceOverlay");
+  image.src = referenceUrl;
+  image.classList.remove("hidden");
+});
+document.getElementById("referenceOpacity").addEventListener("input", (event) => {
+  document.getElementById("referenceOverlay").style.opacity = String(Number(event.target.value) / 100);
+});
+document.getElementById("referenceSplit").addEventListener("change", (event) => {
+  document.querySelector(".viewer-wrap").classList.toggle("split-reference", event.target.checked);
+  studio.resize();
+});
+document.getElementById("measureDistanceBtn").addEventListener("click", () => {
+  studio.setMeasureMode("distance", ({ distanceMm }) => {
+    document.getElementById("measurements").textContent = `Khoảng cách: ${distanceMm.toFixed(1)} mm`;
+  });
+});
+document.getElementById("measureAngleBtn").addEventListener("click", () => {
+  studio.setMeasureMode("angle", ({ angleDeg }) => {
+    document.getElementById("measurements").textContent = `Góc: ${angleDeg.toFixed(1)}°`;
+  });
+});
+document.getElementById("referenceScaleBtn").addEventListener("click", () => {
+  const actual = Number(document.getElementById("referenceDistanceInput").value);
+  if (!studio.getSelected() || !Number.isFinite(actual) || actual <= 0) return showError("Hãy chọn object và nhập khoảng cách thật hợp lệ.");
+  studio.setMeasureMode("scale", ({ distanceMm, actualMm }) => {
+    document.getElementById("measurements").textContent = `Đã scale theo ${actualMm} mm (đo trước: ${distanceMm.toFixed(1)} mm)`;
+  }, actual);
+});
+let analyzedComponents = [];
+const cutRotation = () => ["X", "Y", "Z"].map((axis) => Number(document.getElementById(`cutRotate${axis}`).value));
+document.getElementById("cutPreviewBtn").addEventListener("click", () => studio.previewCut(
+  document.getElementById("cutAxis").value, Number(document.getElementById("cutOffset").value), document.getElementById("cutSide").value, cutRotation()));
+document.getElementById("cutApplyBtn").addEventListener("click", () => {
+  try {
+    studio.clearCutPreview();
+    studio.cutSelected(document.getElementById("cutAxis").value, Number(document.getElementById("cutOffset").value),
+      document.getElementById("cutSide").value, document.getElementById("cutCap").checked, cutRotation());
+  } catch (error) { showError(error.message); }
+});
+document.getElementById("boxCutBtn").addEventListener("click", () => {
+  try {
+    studio.boxCropSelected(Object.fromEntries(["x", "y", "z"].flatMap((axis) => [
+      [`min${axis}`, Number(document.getElementById(`boxMin${axis.toUpperCase()}`).value)],
+      [`max${axis}`, Number(document.getElementById(`boxMax${axis.toUpperCase()}`).value)],
+    ])), document.getElementById("cutCap").checked);
+  } catch (error) { showError(error.message); }
+});
+document.getElementById("meshSelectionMode").addEventListener("change", (event) => studio.setSelectionMode(event.target.value));
+document.getElementById("meshDeleteFacesBtn").addEventListener("click", () => {
+  try { studio.deleteSelectedFaces(); } catch (error) { showError(error.message); }
+});
+document.getElementById("componentAnalyzeBtn").addEventListener("click", () => {
+  try {
+    analyzedComponents = studio.listComponents();
+    const list = document.getElementById("componentList"); list.replaceChildren();
+    analyzedComponents.forEach((component, index) => {
+      const label = document.createElement("label"); label.className = "object-row";
+      const radio = document.createElement("input"); radio.type = "radio"; radio.name = "componentChoice"; radio.value = index;
+      radio.onchange = () => studio.highlightFaces(component.mesh, component.faces);
+      const text = document.createElement("span"); text.textContent = `Component ${index + 1}: ${component.faceCount} faces`;
+      label.append(radio, text); list.appendChild(label);
+    });
+  } catch (error) { showError(error.message); }
+});
+document.getElementById("componentRemoveBtn").addEventListener("click", () => {
+  try {
+    const chosen = document.querySelector('input[name="componentChoice"]:checked');
+    if (!chosen) throw new Error("Hãy chọn component cần xóa.");
+    studio.removeComponent(analyzedComponents[Number(chosen.value)]);
+    document.getElementById("componentAnalyzeBtn").click();
+  } catch (error) { showError(error.message); }
+});
+document.getElementById("componentKeepLargestBtn").addEventListener("click", () => {
+  try { studio.keepLargestComponent(); document.getElementById("componentAnalyzeBtn").click(); }
+  catch (error) { showError(error.message); }
+});
+document.getElementById("componentRemoveSmallBtn").addEventListener("click", () => {
+  try { studio.removeSmallComponents(Number(document.getElementById("componentThreshold").value)); document.getElementById("componentAnalyzeBtn").click(); }
+  catch (error) { showError(error.message); }
+});
+document.getElementById("meshInspectBtn").addEventListener("click", () => {
+  try {
+    const reports = studio.inspectSelected();
+    const measurement = studio.getMeasurements();
+    document.getElementById("meshReport").textContent = reports.map((r) =>
+      `${r.mesh}: ${r.vertices} vertices / ${r.faces} faces\nComponents: ${r.components.length}; boundary edges: ${r.boundaryEdges}; non-manifold edges: ${r.nonManifoldEdges}\n` +
+      `Watertight: ${r.watertight}; degenerate: ${r.degenerateFaces}; duplicate faces: ${r.duplicateFaces}; duplicate vertices (UV seams tính cả): ${r.duplicateVertices}\n` +
+      `Winding conflicts: ${r.windingConflicts}; UV: ${r.hasUV}; Texture: ${r.hasTexture}; Area: ${(r.area * 1e6).toFixed(1)} mm²; Volume: ${r.volume === null ? "không xác định" : (r.volume * 1e9).toFixed(1) + " mm³"}`
+    ).join("\n\n");
+    document.getElementById("measurements").textContent += ` • Area ${(measurement.areaMm2).toFixed(1)} mm²`;
+  } catch (error) { showError(error.message); }
+});
+function repairSelected(method, ...args) {
+  if (!studio.model) throw new Error("Hãy chọn object trước.");
+  const createVersion = document.getElementById("meshCreateVersion").checked;
+  if (createVersion) studio.duplicateSelected();
+  try {
+    const result = studio[method](...args);
+    if (createVersion) studio.mergeLastHistoryStep();
+    document.getElementById("meshInspectBtn").click();
+    return result;
+  } catch (error) {
+    if (createVersion) studio.undo();
+    throw error;
+  }
+}
+for (const [id, method] of [["meshNormalsBtn", "fixNormals"], ["meshDegenerateBtn", "removeDegenerateFaces"],
+  ["meshDuplicateBtn", "removeDuplicateFaces"], ["meshMergeBtn", "mergeDuplicateVertices"]])
+  document.getElementById(id).addEventListener("click", () => {
+    try { repairSelected(method); }
+    catch (error) { showError(error.message); }
+  });
+for (const [id, taubin] of [["meshSmoothBtn", false], ["meshTaubinBtn", true]])
+  document.getElementById(id).addEventListener("click", () => {
+    try { repairSelected("smoothSelected", taubin); }
+    catch (error) { showError(error.message); }
+  });
+document.getElementById("meshFillHolesBtn").addEventListener("click", () => {
+  try {
+    const filled = repairSelected("fillSmallHoles", document.getElementById("meshHoleEdges").value);
+    document.getElementById("meshReport").textContent += `\nĐã vá ${filled} lỗ nhỏ. Hãy kiểm tra mesh trước khi xuất.`;
+  } catch (error) { showError(error.message); }
+});
+document.getElementById("meshSimplifyBtn").addEventListener("click", () => {
+  try {
+    studio.duplicateSelected();
+    studio.simplifySelected(document.getElementById("meshReduction").value);
+    studio.model.name = `${studio.model.name} optimized`;
+    const widthMm = studio.getMeasurements().sizeMm[0];
+    studio.model.position.x += Math.max(widthMm / 1000 * 1.2, 0.02);
+    studio.pushHistory();
+    document.getElementById("meshInspectBtn").click();
+  } catch (error) { showError(error.message); }
+});
+const MATERIAL_PRESETS = {
+  bronze: ["#8a5a32", 0.45, 0.85], stone: ["#a7a39c", 0.9, 0], marble: ["#e6dfd1", 0.25, 0],
+  wood: ["#805533", 0.75, 0], ceramic: ["#e2d5bc", 0.18, 0], gold: ["#d6ad4e", 0.25, 1],
+};
+document.getElementById("materialPreset").addEventListener("change", (event) => {
+  const preset = MATERIAL_PRESETS[event.target.value];
+  if (!preset) return;
+  document.getElementById("materialColor").value = preset[0];
+  document.getElementById("materialRoughness").value = preset[1] * 100;
+  document.getElementById("materialMetalness").value = preset[2] * 100;
+});
+document.getElementById("materialApplyBtn").addEventListener("click", () => studio.applyMaterial({
+  color: document.getElementById("materialColor").value,
+  roughness: Number(document.getElementById("materialRoughness").value) / 100,
+  metalness: Number(document.getElementById("materialMetalness").value) / 100,
+  opacity: Number(document.getElementById("materialOpacity").value) / 100,
+}));
+document.getElementById("textureApplyBtn").addEventListener("click", async () => {
+  try { await studio.applyTexture(document.getElementById("textureInput").files[0], document.getElementById("textureFace").value); }
+  catch (error) { showError(error.message); }
+});
+document.getElementById("textureTransformBtn").addEventListener("click", () => {
+  try { studio.transformTexture({
+    rotation: document.getElementById("textureRotation").value,
+    scale: document.getElementById("textureScale").value,
+    offsetU: document.getElementById("textureOffsetU").value,
+    offsetV: document.getElementById("textureOffsetV").value,
+  }); } catch (error) { showError(error.message); }
+});
+const syncSculpt = () => studio.setSculpt({
+  mode: document.getElementById("sculptMode").value,
+  radiusMm: Number(document.getElementById("sculptRadius").value),
+  strength: Number(document.getElementById("sculptStrength").value),
+  symmetry: document.getElementById("sculptSymmetry").checked,
+});
+for (const id of ["sculptMode", "sculptRadius", "sculptStrength", "sculptSymmetry"])
+  document.getElementById(id).addEventListener("change", syncSculpt);
+window.addEventListener("studio-error", (event) => showError(event.detail));
 autoRotateToggle.addEventListener("change", (event) => {
   studio.setAutoRotate(event.target.checked);
 });
@@ -775,6 +1293,14 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     studio.redo();
   } else if (studio.hasModel() && !event.ctrlKey && !event.metaKey) {
+    if (event.key === "Escape") {
+      studio.clearCutPreview(); studio.clearMeasure(); studio.setSculpt(null); studio.setSelectionMode("object");
+      document.getElementById("sculptMode").value = "off";
+      document.getElementById("meshSelectionMode").value = "object";
+      return;
+    }
+    if (event.key === "Delete") { studio.deleteSelected(); return; }
+    if (event.key.toLowerCase() === "f") { studio.fitView(); return; }
     const shortcuts = { w: "translate", e: "rotate", r: "scale" };
     const mode = shortcuts[event.key.toLowerCase()];
     if (mode) studio.setMode(mode);
@@ -806,3 +1332,5 @@ if (initialApi) {
   updateProcessBtnState();
   checkServer();
 }
+queueUI = new QueueUI(generationQueue, { openResult: openQueueResult, showError: (error) => showError(error?.message || String(error)) });
+generationQueue.init().catch((error) => showError(`Không mở được IndexedDB: ${error.message}`));
