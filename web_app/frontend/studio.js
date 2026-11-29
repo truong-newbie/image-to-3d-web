@@ -31,6 +31,32 @@ function disposeObject(root) {
   });
 }
 
+// Older TRELLIS exports omitted metallicFactor, so glTF 2.0 defaults metalness to 1.0 (looks pitch black without IBL).
+function repairLegacyTrellisMaterial(gltf) {
+  const materials = gltf.parser?.json?.materials;
+  if (materials?.length !== 1) return;
+  const pbr = materials[0].pbrMetallicRoughness;
+  if (
+    !pbr?.baseColorTexture ||
+    pbr.metallicFactor !== undefined ||
+    pbr.metallicRoughnessTexture ||
+    pbr.roughnessFactor !== 1
+  ) {
+    return;
+  }
+
+  gltf.scene.traverse((object) => {
+    if (!object.isMesh) return;
+    const objectMaterials = Array.isArray(object.material) ? object.material : [object.material];
+    objectMaterials.forEach((material) => {
+      if (material?.isMeshStandardMaterial && material.metalness === 1) {
+        material.metalness = 0;
+        material.needsUpdate = true;
+      }
+    });
+  });
+}
+
 export class Studio {
   constructor(container, onChange = () => {}) {
     this.container = container;
@@ -61,6 +87,9 @@ export class Studio {
     const fillLight = new THREE.DirectionalLight(0xffffff, 0.9);
     fillLight.position.set(-0.3, 0.1, -0.2);
     this.scene.add(fillLight);
+    const backLight = new THREE.DirectionalLight(0xffffff, 0.85);
+    backLight.position.set(0.1, 0.25, -0.45);
+    this.scene.add(backLight);
 
     const grid = new THREE.GridHelper(1, 100, 0x94a3b8, 0xcbd5e1);
     grid.material.transparent = true;
@@ -146,6 +175,7 @@ export class Studio {
       disposeObject(gltf.scene);
       return false;
     }
+    repairLegacyTrellisMaterial(gltf);
     this.setContent(gltf.scene, options);
     return true;
   }
@@ -316,7 +346,7 @@ export class Studio {
     const exportScene = new THREE.Scene();
     exportScene.add(this.model.clone(true));
     const data = await new GLTFExporter().parseAsync(exportScene, { binary: true });
-    downloadBlob(new Blob([data], { type: "model/gltf-binary" }), `${this.name}_edited.glb`);
+    downloadBlob(new Blob([data], { type: model/gltf-binary }), \_edited.glb\);
   }
 
   exportStl() {
