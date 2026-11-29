@@ -417,7 +417,8 @@
         </details>
         <details><summary>Mesh Cut & Components</summary>
           <div class="queue-actions">
-            <label>Chọn mesh <select id="meshSelectionMode"><option value="object">Object</option><option value="face">Face click</option><option value="box">Box faces</option><option value="lasso">Lasso faces</option></select></label>
+            <label>Chọn mesh <select id="meshSelectionMode"><option value="object">Object</option><option value="face">Face click</option><option value="box">Box faces</option><option value="lasso">Lasso faces</option><option value="vertex">Vertex click</option><option value="edge">Edge click</option></select></label>
+            <div id="meshSelectionInfo" class="file-info">Click lên mesh để chọn phần tử.</div>
             <button id="meshDeleteFacesBtn" class="btn btn-small btn-ghost" type="button">Xóa faces đã chọn</button>
           </div>
           <div class="settings-grid">
@@ -462,7 +463,9 @@
           </div>
           <label>Max edges mỗi lỗ <input id="meshHoleEdges" type="number" min="3" max="24" value="12" /></label>
           <label>Reduction % <input id="meshReduction" type="number" min="1" max="70" value="30" /></label>
+          <label>Hoặc target faces (để trống nếu dùng %) <input id="meshTargetFaces" type="number" min="4" placeholder="Ví dụ: 10000" /></label>
           <button id="meshSimplifyBtn" class="btn btn-small btn-secondary" type="button">Tạo phiên bản giảm faces</button>
+          <div id="meshComparison" class="mesh-report"></div>
         </details>
         <details><summary>Material Editor</summary>
           <div class="settings-grid">
@@ -475,7 +478,8 @@
           <button id="materialApplyBtn" class="btn btn-small btn-secondary" type="button">Áp vật liệu</button>
           <div class="settings-grid">
             <label>Texture ảnh <input id="textureInput" type="file" accept="image/*" /></label>
-            <label>Mặt Box <select id="textureFace"><option value="all">Toàn bộ</option><option value="0">Phải +X</option><option value="1">Trái −X</option><option value="2">Trên +Y</option><option value="3">Dưới −Y</option><option value="4">Trước +Z</option><option value="5">Sau −Z</option></select></label>
+            <label>Vùng / projection <select id="textureFace"><option value="all">Toàn bộ (UV sẵn có)</option><option value="0">Box: Phải +X</option><option value="1">Box: Trái −X</option><option value="2">Box: Trên +Y</option><option value="3">Box: Dưới −Y</option><option value="4">Box: Trước +Z</option><option value="5">Box: Sau −Z</option><option value="planar-x">Planar theo X</option><option value="planar-y">Planar theo Y</option><option value="planar-z">Planar theo Z</option></select></label>
+            <label>Độ phân giải texture <select id="materialTextureSize"><option value="0">Ảnh gốc</option><option value="512">Tối đa 512px</option><option value="1024">Tối đa 1024px</option><option value="2048">Tối đa 2048px</option></select></label>
             <label>Texture rotation (°) <input id="textureRotation" type="number" value="0" step="1" /></label>
             <label>Texture scale <input id="textureScale" type="number" min="0.1" max="10" step="0.1" value="1" /></label>
             <label>Offset U <input id="textureOffsetU" type="number" step="0.01" value="0" /></label>
@@ -486,7 +490,7 @@
         </details>
         <details><summary>Sculpt Brush</summary>
           <div class="settings-grid">
-            <label>Brush <select id="sculptMode"><option value="off">Tắt</option><option value="smooth">Smooth</option><option value="inflate">Inflate</option><option value="deflate">Deflate</option><option value="flatten">Flatten</option></select></label>
+            <label>Brush <select id="sculptMode"><option value="off">Tắt</option><option value="smooth">Smooth</option><option value="inflate">Inflate</option><option value="deflate">Deflate</option><option value="flatten">Flatten</option><option value="grab">Grab</option></select></label>
             <label>Radius (mm) <input id="sculptRadius" type="number" min="1" max="500" value="20" /></label>
             <label>Strength <input id="sculptStrength" type="range" min="1" max="100" value="25" /></label>
             <label><input id="sculptSymmetry" type="checkbox" /> Symmetry X</label>

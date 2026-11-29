@@ -1233,12 +1233,26 @@ document.getElementById("meshFillHolesBtn").addEventListener("click", () => {
 });
 document.getElementById("meshSimplifyBtn").addEventListener("click", () => {
   try {
+    const original = studio.model;
+    if (!original) throw new Error("Hãy chọn object trước.");
+    const originalFaces = studio.inspectSelected().reduce((sum, report) => sum + report.faces, 0);
+    const target = Number(document.getElementById("meshTargetFaces").value);
+    const reduction = target > 0 ? (1 - target / originalFaces) * 100 : Number(document.getElementById("meshReduction").value);
     studio.duplicateSelected();
-    studio.simplifySelected(document.getElementById("meshReduction").value);
+    try { studio.simplifySelected(reduction); }
+    catch (error) { studio.undo(); throw error; }
     studio.model.name = `${studio.model.name} optimized`;
+    studio.model.userData.optimizedFromId = original.userData.workbenchId;
     const widthMm = studio.getMeasurements().sizeMm[0];
     studio.model.position.x += Math.max(widthMm / 1000 * 1.2, 0.02);
     studio.pushHistory();
+    studio.mergeLastHistoryStep();
+    studio.mergeLastHistoryStep();
+    studio.fitView(studio.root);
+    const optimizedFaces = studio.inspectSelected().reduce((sum, report) => sum + report.faces, 0);
+    document.getElementById("meshComparison").textContent =
+      `Cùng một viewport/camera: Original ${originalFaces} faces → Optimized ${optimizedFaces} faces. ` +
+      `Xuất từng bản để xem dung lượng file thực tế bên dưới.`;
     document.getElementById("meshInspectBtn").click();
   } catch (error) { showError(error.message); }
 });
@@ -1260,7 +1274,7 @@ document.getElementById("materialApplyBtn").addEventListener("click", () => stud
   opacity: Number(document.getElementById("materialOpacity").value) / 100,
 }));
 document.getElementById("textureApplyBtn").addEventListener("click", async () => {
-  try { await studio.applyTexture(document.getElementById("textureInput").files[0], document.getElementById("textureFace").value); }
+  try { await studio.applyTexture(document.getElementById("textureInput").files[0], document.getElementById("textureFace").value, Number(document.getElementById("materialTextureSize").value)); }
   catch (error) { showError(error.message); }
 });
 document.getElementById("textureTransformBtn").addEventListener("click", () => {

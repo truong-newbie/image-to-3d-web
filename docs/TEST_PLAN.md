@@ -10,6 +10,6 @@
 ## Kết quả tại thời điểm bàn giao nhánh
 
 - Node unit: `web_app/tests/workbench.test.mjs` 6/6 pass cho queue routing, ZIP, connected components, cut/cap, vá lỗ phẳng nhỏ, smoothing và đơn vị.
-- Browser mock: `web_app/tests/browser_smoke.cjs` pass với 20 job, HTTP 400/429, retry/cancel, reload IndexedDB, scene 5 objects, cut/undo, project round-trip.
+- Browser mock: `web_app/tests/browser_smoke.cjs` pass với 20 job, HTTP 400/429, retry/cancel, reload IndexedDB, scene 5 objects, Vertex/Edge click, simplify/undo, planar texture, cut/undo, project round-trip.
 - Browser manual: 3 mask và PNG RGBA alpha đúng; face selection và xóa mặt; box crop cap watertight trên Box mẫu.
 - Backend: `py_compile` pass; chưa chạy Colab L4 nên inference và rembg thực đánh dấu chưa kiểm chứng.

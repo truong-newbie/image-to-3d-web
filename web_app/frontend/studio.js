@@ -143,6 +143,10 @@ export class Studio {
     this.faceHighlight.visible = false;
     this.faceHighlight.matrixAutoUpdate = false;
     this.scene.add(this.faceHighlight);
+    this.subElementHighlight = new THREE.Group();
+    this.subElementHighlight.matrixAutoUpdate = false;
+    this.scene.add(this.subElementHighlight);
+    this.selectedSubMesh = null;
     this.selectionRect = document.createElement("div");
     this.selectionRect.className = "mesh-selection-rect hidden";
     this.container.appendChild(this.selectionRect);
@@ -196,6 +200,11 @@ export class Studio {
           this.highlightFaces(hit.object, [hit.faceIndex], event.ctrlKey || event.metaKey);
           return;
         }
+        if (this.selectionMode === "vertex" || this.selectionMode === "edge") {
+          this.select(hit.object.userData.workbenchId || this.findOwnerId(hit.object));
+          this.highlightSubElement(hit, this.selectionMode);
+          return;
+        }
         let target = hit.object;
         while (target.parent && target.parent !== this.root && !target.userData.workbenchId) target = target.parent;
         this.select(target.userData.workbenchId || target.parent?.userData.workbenchId, event.ctrlKey || event.metaKey);
@@ -232,6 +241,10 @@ export class Studio {
       if (this.faceHighlight.visible && this.selectedFaceMesh) {
         this.selectedFaceMesh.updateWorldMatrix(true, false);
         this.faceHighlight.matrix.copy(this.selectedFaceMesh.matrixWorld);
+      }
+      if (this.selectedSubMesh) {
+        this.selectedSubMesh.updateWorldMatrix(true, false);
+        this.subElementHighlight.matrix.copy(this.selectedSubMesh.matrixWorld);
       }
       this.renderer.render(this.scene, this.camera);
     });
@@ -383,7 +396,7 @@ export class Studio {
   }
 
   setSelectionMode(mode) {
-    this.selectionMode = ["face", "box", "lasso"].includes(mode) ? mode : "object";
+    this.selectionMode = ["face", "box", "lasso", "vertex", "edge"].includes(mode) ? mode : "object";
     this.clearFaceSelection();
   }
 
@@ -393,6 +406,46 @@ export class Studio {
     this.faceHighlight.visible = false;
     this.faceHighlight.geometry.dispose();
     this.faceHighlight.geometry = new THREE.BufferGeometry();
+    for (const item of [...this.subElementHighlight.children]) {
+      this.subElementHighlight.remove(item);
+      item.geometry.dispose(); item.material.dispose();
+    }
+    this.selectedSubMesh = null;
+    const info = document.getElementById("meshSelectionInfo");
+    if (info) info.textContent = "Click lên mesh để chọn phần tử.";
+  }
+
+  highlightSubElement(hit, type) {
+    const mesh = hit.object;
+    const attribute = mesh.geometry.getAttribute("position");
+    if (!hit.face || !attribute) return;
+    mesh.updateWorldMatrix(true, false);
+    for (const item of [...this.subElementHighlight.children]) {
+      this.subElementHighlight.remove(item); item.geometry.dispose(); item.material.dispose();
+    }
+    const ids = [hit.face.a, hit.face.b, hit.face.c];
+    const points = ids.map((id) => new THREE.Vector3().fromBufferAttribute(attribute, id));
+    const world = points.map((point) => point.clone().applyMatrix4(mesh.matrixWorld));
+    if (type === "vertex") {
+      const nearest = world.reduce((best, point, index) =>
+        point.distanceToSquared(hit.point) < world[best].distanceToSquared(hit.point) ? index : best, 0);
+      const geometry = new THREE.BufferGeometry().setFromPoints([points[nearest]]);
+      this.subElementHighlight.add(new THREE.Points(geometry,
+        new THREE.PointsMaterial({ color: 0xffdd00, size: 13, sizeAttenuation: false, depthTest: false })));
+      document.getElementById("meshSelectionInfo").textContent = `Vertex ${ids[nearest]}: ${points[nearest].toArray().map((n) => (n * 1000).toFixed(1)).join(", ")} mm (local)`;
+    } else {
+      const edges = [[0, 1], [1, 2], [2, 0]];
+      const nearest = edges.reduce((best, edge, index) =>
+        new THREE.Line3(world[edge[0]], world[edge[1]]).closestPointToPoint(hit.point, true, new THREE.Vector3()).distanceToSquared(hit.point) <
+        new THREE.Line3(world[edges[best][0]], world[edges[best][1]]).closestPointToPoint(hit.point, true, new THREE.Vector3()).distanceToSquared(hit.point) ? index : best, 0);
+      const [a, b] = edges[nearest];
+      const geometry = new THREE.BufferGeometry().setFromPoints([points[a], points[b]]);
+      this.subElementHighlight.add(new THREE.Line(geometry,
+        new THREE.LineBasicMaterial({ color: 0xffdd00, depthTest: false })));
+      document.getElementById("meshSelectionInfo").textContent = `Edge ${ids[a]}–${ids[b]}: ${(world[a].distanceTo(world[b]) * 1000).toFixed(1)} mm`;
+    }
+    this.selectedSubMesh = mesh;
+    this.subElementHighlight.matrix.copy(mesh.matrixWorld);
   }
 
   highlightFaces(mesh, faceIndices, add = false) {
@@ -691,18 +744,51 @@ export class Studio {
     this.pushHistory();
   }
 
-  async applyTexture(file, face = "all") {
+  async applyTexture(file, face = "all", maxSize = 0) {
     if (!this.model || !file) throw new Error("Hãy chọn object và ảnh texture.");
-    if (face !== "all" && this.selectedMeshes().some((mesh) => mesh.geometry.type !== "BoxGeometry"))
+    const planarAxis = face.startsWith("planar-") ? face.slice(-1) : null;
+    if (face !== "all" && !planarAxis && this.selectedMeshes().some((mesh) => mesh.geometry.type !== "BoxGeometry"))
       throw new Error("Áp một mặt chỉ hỗ trợ Box primitive chưa cắt. Hãy chọn Toàn bộ cho mesh khác.");
-    const url = URL.createObjectURL(file);
+    let imageBlob = file;
+    if (maxSize > 0) {
+      const bitmap = await createImageBitmap(file);
+      try {
+        const factor = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
+        if (factor < 1) {
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(bitmap.width * factor));
+          canvas.height = Math.max(1, Math.round(bitmap.height * factor));
+          canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          imageBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+          if (!imageBlob) throw new Error("Không giảm được độ phân giải texture.");
+        }
+      } finally { bitmap.close(); }
+    }
+    const url = URL.createObjectURL(imageBlob);
     let texture;
     try { texture = await new THREE.TextureLoader().loadAsync(url); }
     finally { URL.revokeObjectURL(url); }
     texture.colorSpace = THREE.SRGBColorSpace;
     for (const mesh of this.selectedMeshes()) {
+      if (planarAxis) {
+        const geometry = mesh.geometry.clone();
+        geometry.computeBoundingBox();
+        const pos = geometry.getAttribute("position");
+        const bounds = geometry.boundingBox;
+        const axes = planarAxis === "x" ? ["y", "z"] : planarAxis === "y" ? ["x", "z"] : ["x", "y"];
+        const uvs = new Float32Array(pos.count * 2);
+        for (let i = 0; i < pos.count; i += 1) {
+          for (let j = 0; j < 2; j += 1) {
+            const axis = axes[j];
+            const length = bounds.max[axis] - bounds.min[axis];
+            uvs[i * 2 + j] = length > 1e-9 ? (pos.getComponent(i, { x: 0, y: 1, z: 2 }[axis]) - bounds.min[axis]) / length : 0.5;
+          }
+        }
+        geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+        mesh.geometry = geometry;
+      }
       const base = this.originalMaterials.get(mesh) || mesh.material;
-      if (face === "all") {
+      if (face === "all" || planarAxis) {
         const apply = (source) => { const mat = source.clone(); mat.map = texture.clone(); mat.needsUpdate = true; return mat; };
         mesh.material = Array.isArray(base) ? base.map(apply) : apply(base);
       } else {
@@ -851,6 +937,8 @@ export class Studio {
     const hit = this.sculptHit(event);
     if (!hit || hit.object !== stroke.mesh) return;
     const center = stroke.mesh.worldToLocal(hit.point.clone());
+    const grabDelta = stroke.lastCenter ? center.clone().sub(stroke.lastCenter) : new THREE.Vector3();
+    stroke.lastCenter = center.clone();
     const centers = [center];
     if (this.sculptConfig.symmetry) centers.push(new THREE.Vector3(-center.x, center.y, center.z));
     const old = stroke.points.map((point) => [...point]);
@@ -881,6 +969,11 @@ export class Studio {
       } else if (this.sculptConfig.mode === "flatten") {
         const delta = (p[0] - center.x) * normal.x + (p[1] - center.y) * normal.y + (p[2] - center.z) * normal.z;
         next = p.map((value, axis) => value - delta * normal.getComponent(axis) * factor);
+      } else if (this.sculptConfig.mode === "grab") {
+        const mirrored = this.sculptConfig.symmetry && centers.length > 1 &&
+          Math.hypot(p[0] - centers[1].x, p[1] - centers[1].y, p[2] - centers[1].z) <
+          Math.hypot(p[0] - center.x, p[1] - center.y, p[2] - center.z);
+        next = p.map((value, axis) => value + grabDelta.getComponent(axis) * factor * 4 * (mirrored && axis === 0 ? -1 : 1));
       } else {
         const sign = this.sculptConfig.mode === "deflate" ? -1 : 1;
         next = p.map((value, axis) => value + normal.getComponent(axis) * stroke.radius * factor * sign * 0.25);
@@ -1139,9 +1232,9 @@ export class Studio {
     this.pushHistory();
   }
 
-  fitView() {
-    if (!this.model) return;
-    const bounds = new THREE.Box3().setFromObject(this.model);
+  fitView(target = this.model) {
+    if (!target) return;
+    const bounds = new THREE.Box3().setFromObject(target);
     const center = bounds.getCenter(new THREE.Vector3());
     const largest = Math.max(...bounds.getSize(new THREE.Vector3()).toArray(), 0.02);
     const distance = largest * 2.7;

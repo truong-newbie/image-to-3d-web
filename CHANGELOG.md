@@ -6,6 +6,6 @@
 - FastAPI lưu metadata job, hủy queued job, thêm generation settings và tách nền rembg; giữ một worker TRELLIS.
 - Multi-mask Image Editor, Canvas enhancement và nhãn/sắp xếp góc ảnh.
 - Studio nhiều object với Outliner, primitives, transform, plane/box cut thực, face/component selection, đo đạc, undo/redo và export.
-- Mesh Doctor inspection và repair cơ bản; material/texture editor, sculpt brush, project ZIP/IndexedDB.
+- Mesh Doctor inspection, repair bản sao, target faces; material/texture editor có Box và planar projection, Sculpt Grab, Vertex/Edge selection, project ZIP/IndexedDB.
 - Colab notebook clone đúng nhánh và thử lại Quick Tunnel nếu cấp URL lỗi.
 - Test Node và browser mock; xem `docs/TASKS.md` để biết phần chưa kiểm chứng và giới hạn.
