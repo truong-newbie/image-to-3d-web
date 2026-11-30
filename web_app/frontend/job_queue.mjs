@@ -6,7 +6,7 @@ const MAX_SAVED_AGE_MS = 24 * 60 * 60 * 1000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class JobQueue {
-  constructor({ fetchImpl = fetch, storage = localStorage, onChange = () => {}, pollIntervalMs = POLL_INTERVAL_MS } = {}) {
+  constructor({ fetchImpl = (...args) => globalThis.fetch(...args), storage = localStorage, onChange = () => {}, pollIntervalMs = POLL_INTERVAL_MS } = {}) {
     this.fetchImpl = fetchImpl;
     this.storage = storage;
     this.onChange = onChange;

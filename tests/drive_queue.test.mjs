@@ -43,6 +43,27 @@ test("queue submits multiple jobs without waiting for each result and restores t
   assert.deepEqual(restored.items.map((item) => item.status), ["done", "done"]);
 });
 
+test("queue uses the browser fetch receiver when no fetch is injected", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = function (_url, options = {}) {
+    assert.equal(this, globalThis);
+    calls += 1;
+    return Promise.resolve(options.method === "POST"
+      ? Response.json({ job_id: "job-1" })
+      : Response.json({ status: "done", step: "Done" }));
+  };
+  try {
+    const queue = new JobQueue({ storage: memoryStorage(), pollIntervalMs: 0 });
+    queue.start();
+    queue.enqueue([{ api: "https://api.example", label: "One", files: [new Blob(["one"])] }]);
+    await until(() => queue.items[0]?.status === "done");
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Drive upload sends STL to the selected folder and makes it readable by link", async () => {
   const calls = [];
   const fetchImpl = async (url, options) => {
@@ -62,6 +83,28 @@ test("Drive upload sends STL to the selected folder and makes it readable by lin
   assert.equal(calls[0].options.headers["X-Upload-Content-Type"], "model/stl");
   assert.equal(calls[1].options.headers["Content-Type"], "model/stl");
   assert.deepEqual(JSON.parse(calls[2].options.body), { type: "anyone", role: "reader", allowFileDiscovery: false });
+});
+
+test("Drive default fetch uses the browser receiver", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = function (url, options) {
+    assert.equal(this, globalThis);
+    calls += 1;
+    if (url.includes("uploadType=resumable")) {
+      return Promise.resolve(new Response(null, { status: 200, headers: { Location: "https://www.googleapis.com/upload/drive/v3/files?upload_id=one" } }));
+    }
+    if (options.method === "PUT") {
+      return Promise.resolve(Response.json({ id: "file-1", parents: [DRIVE_FOLDER_ID] }));
+    }
+    return Promise.resolve(Response.json({ id: "permission-1" }));
+  };
+  try {
+    await uploadStlToDrive(new Blob(["stl"]), "model", "test-token");
+    assert.equal(calls, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("Drive export reuses a valid token and allows an explicit account change", async () => {

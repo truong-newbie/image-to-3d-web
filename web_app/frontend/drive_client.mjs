@@ -67,7 +67,7 @@ async function driveJson(response, fallback) {
   throw error;
 }
 
-export async function uploadStlToDrive(blob, filename, token, { fetchImpl = fetch, folderId = DRIVE_FOLDER_ID } = {}) {
+export async function uploadStlToDrive(blob, filename, token, { fetchImpl = (...args) => globalThis.fetch(...args), folderId = DRIVE_FOLDER_ID } = {}) {
   if (!blob?.size) throw new Error("Không có mô hình STL để tải lên.");
   const name = `${String(filename || "hien-vat-3d").replace(/[\\/]/g, "-").replace(/\.stl$/i, "").trim() || "hien-vat-3d"}.stl`;
   const metadata = { name, mimeType: "model/stl", parents: [folderId] };

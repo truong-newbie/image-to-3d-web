@@ -3,8 +3,8 @@ import { ImageRegionEditor } from "./image_editor.js";
 import { buildFramedArtwork } from "./frame_builder.js";
 import { buildSolidFromCanvases } from "./solid_builder.js";
 import { SOLID_PRESETS } from "./solid_math.mjs";
-import { JobQueue } from "./job_queue.mjs";
-import { clearDriveToken, requestDriveToken, uploadStlToDrive, validGoogleClientId } from "./drive_client.mjs?v=drive-auth-2";
+import { JobQueue } from "./job_queue.mjs?v=queue-fetch-1";
+import { clearDriveToken, requestDriveToken, uploadStlToDrive, validGoogleClientId } from "./drive_client.mjs?v=queue-fetch-1";
 import {
   artifactFileUrl,
   deleteArtifact,
