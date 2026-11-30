@@ -13,7 +13,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="./styles.css?v=drive-auth-2" />
+  <link rel="stylesheet" href="./styles.css?v=queue-manage-1" />
 </head>
 <body>
   <div class="container">
@@ -182,10 +182,16 @@
 
         <div id="jobQueueBox" class="job-queue" aria-live="polite">
           <div class="job-queue-heading">Hàng đợi tạo mô hình <span id="jobQueueCount"></span></div>
-          <p class="job-queue-hint">Chọn ảnh rồi bấm “Thêm vào hàng đợi”. Sau đó chọn bộ ảnh tiếp theo và thêm tiếp. Bạn có thể dùng Studio trong lúc Colab xử lý.</p>
-          <p id="jobQueueEmpty" class="job-queue-empty">Chưa có job nào. Kết quả sẽ hiện ở đây khi bạn thêm ảnh.</p>
+            <p class="job-queue-hint">Chọn ảnh rồi bấm “Thêm vào hàng đợi”. Kéo thả để đổi thứ tự các job cùng trạng thái chờ. Job đang chạy trên GPU không đổi thứ tự.</p>
+            <p id="jobQueueEmpty" class="job-queue-empty">Không có job đang chờ hoặc chạy.</p>
           <div id="jobQueueList" class="job-queue-list"></div>
         </div>
+
+          <div id="finishedJobsBox" class="job-queue" aria-live="polite">
+            <div class="job-queue-heading">Đã hoàn thành <span id="finishedJobCount"></span></div>
+            <p id="finishedJobsEmpty" class="job-queue-empty">Job hoàn tất sẽ tự chuyển vào đây.</p>
+            <div id="finishedJobsList" class="job-queue-list"></div>
+          </div>
 
         <div id="errorBox" class="error-box hidden"></div>
       </section>
@@ -341,6 +347,6 @@
   </div>
 
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="./app.js?v=glb-prefetch-2"></script>
+  <script type="module" src="./app.js?v=queue-manage-1"></script>
 </body>
 </html>

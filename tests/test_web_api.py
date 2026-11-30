@@ -2,7 +2,9 @@
 
 import importlib.util
 import io
+import queue
 import sys
+import threading
 import time
 import types
 
@@ -103,11 +105,12 @@ def test_health_single_multi_batch_and_downloads(api):
     image = png_bytes()
     for count in (1, 2, 1, 1):
         files = [("files", (f"image_{i}.png", image, "image/png")) for i in range(count)]
-        response = client.post("/jobs", files=files)
+        response = client.post("/jobs", files=files, data={"name": f"Mô hình {count}"})
         assert response.status_code == 200
         job = wait_done(client, response.json()["job_id"])
         assert job["status"] == "done"
         assert job["image_count"] == count
+        assert job["name"] == f"Mô hình {count}"
         for fmt in ("glb", "stl", "obj", "ply"):
             download = client.get(job["downloads"][fmt])
             assert download.status_code == 200
@@ -155,3 +158,69 @@ def test_glb_can_be_prefetched_while_other_formats_are_exporting(api):
     assert client.get("/jobs/earlyglb/download/glb").content == b"glTF"
     assert client.get("/jobs/earlyglb/download/stl").status_code == 409
     assert client.get("/jobs/earlyglb/download/glb?height_mm=100").status_code == 409
+
+
+def test_job_rename_reorder_and_delete(api, monkeypatch):
+    client, server, output = api
+    pending = queue.Queue(maxsize=8)
+    monkeypatch.setattr(server, "job_queue", pending)
+    for job_id in ("one", "two", "three"):
+        job_dir = output / job_id
+        job_dir.mkdir()
+        (job_dir / "model.stl").write_bytes(b"mesh")
+        server.jobs[job_id] = {"job_id": job_id, "name": job_id, "status": "queued"}
+        pending.put_nowait({"job_id": job_id})
+
+    response = client.put("/jobs/order", json={"job_ids": ["three", "one", "two"]})
+    assert response.status_code == 200
+    assert response.json()["job_ids"] == ["three", "one", "two"]
+    response = client.patch("/jobs/two", json={"name": "Mẫu STL.stl"})
+    assert response.json() == {"name": "Mẫu STL"}
+    response = client.delete("/jobs/two")
+    assert response.json() == {"status": "deleted"}
+    assert pending.qsize() == 2
+    assert not (output / "two").exists()
+    assert client.get("/jobs/two").status_code == 404
+
+    server.jobs["running"] = {"job_id": "running", "name": "running", "status": "processing"}
+    response = client.delete("/jobs/running")
+    assert response.json() == {"status": "cancel_requested"}
+    assert server.jobs["running"]["cancel_requested"] is True
+
+
+def test_renamed_job_sets_download_filename(api):
+    client, server, output = api
+    job_dir = output / "named"
+    job_dir.mkdir()
+    (job_dir / "model.stl").write_bytes(b"mesh")
+    server.jobs["named"] = {"job_id": "named", "name": "Mẫu in 3D", "status": "done"}
+    response = client.get("/jobs/named/download/stl")
+    assert response.status_code == 200
+    assert "M%E1%BA%ABu%20in%203D.stl" in response.headers["content-disposition"]
+
+
+def test_cancelling_running_job_cleans_up_after_gpu_returns(api):
+    client, server, output = api
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocked_run(image, seed):
+        started.set()
+        if not release.wait(5):
+            raise TimeoutError("GPU test was not released")
+        return FakePipeline().run(image, seed)
+
+    server.pipeline = types.SimpleNamespace(run=blocked_run)
+    response = client.post("/jobs", files={"files": ("image.png", png_bytes(), "image/png")})
+    job_id = response.json()["job_id"]
+    try:
+        assert started.wait(3)
+        assert client.delete(f"/jobs/{job_id}").json() == {"status": "cancel_requested"}
+    finally:
+        release.set()
+    for _ in range(100):
+        if client.get(f"/jobs/{job_id}").status_code == 404:
+            break
+        time.sleep(0.01)
+    assert client.get(f"/jobs/{job_id}").status_code == 404
+    assert not (output / job_id).exists()

@@ -24,7 +24,7 @@ test("queue submits multiple jobs without waiting for each result and restores t
   let nextId = 0;
   const calls = [];
   const fetchImpl = async (url, options = {}) => {
-    calls.push({ url, method: options.method || "GET" });
+    calls.push({ url, method: options.method || "GET", name: options.body?.get?.("name") });
     if (options.method === "POST") return Response.json({ job_id: `job-${++nextId}` });
     return Response.json({ status: "done", step: "Done", vertices: 12, faces: 8 });
   };
@@ -36,6 +36,7 @@ test("queue submits multiple jobs without waiting for each result and restores t
   ]);
   await until(() => queue.items.every((item) => item.status === "done"));
   assert.equal(calls.filter((call) => call.method === "POST").length, 2);
+  assert.deepEqual(calls.filter((call) => call.method === "POST").map((call) => call.name), ["One", "Two"]);
   assert.deepEqual(queue.items.map((item) => item.job_id), ["job-1", "job-2"]);
 
   const restored = new JobQueue({ storage, fetchImpl, pollIntervalMs: 0 });
@@ -82,6 +83,68 @@ test("queue exposes a GLB as soon as the backend marks it ready", async () => {
   await until(() => queue.items[0]?.preview_ready === true);
   assert.equal(queue.items[0].preview_ready, true);
   await until(() => queue.items[0]?.status === "done");
+});
+
+test("waiting jobs can be reordered, cancelled, and removed", async () => {
+  const queue = new JobQueue({ storage: memoryStorage(), fetchImpl: () => new Promise(() => {}) });
+  queue.start();
+  queue.enqueue(Array.from({ length: 6 }, (_, index) => ({
+    api: "https://api.example", label: `Job ${index + 1}`, files: [new Blob(["image"])],
+  })));
+  const fifth = queue.items[4];
+  const sixth = queue.items[5];
+  await queue.reorder(sixth, fifth);
+  assert.equal(queue.items[4], sixth);
+  assert.equal(queue.pending[0].item, sixth);
+  await queue.reorder(sixth, fifth);
+  assert.equal(queue.items[5], sixth);
+  assert.equal(queue.pending[1].item, sixth);
+  await queue.cancel(sixth);
+  assert.equal(sixth.status, "cancelled");
+  assert.equal(queue.pending.length, 1);
+  await queue.remove(sixth);
+  assert.equal(queue.items.includes(sixth), false);
+});
+
+test("submitted jobs can be renamed, reordered, cancelled, and deleted on Colab", async () => {
+  const calls = [];
+  const queue = new JobQueue({ storage: memoryStorage(), fetchImpl: async (url, options) => {
+    calls.push({ url, method: options.method, body: options.body });
+    if (options.method === "PATCH") return Response.json({ name: "Mẫu STL" });
+    if (options.method === "PUT") return Response.json({ job_ids: ["two", "one"] });
+    return Response.json({ status: "cancel_requested" });
+  } });
+  const one = { id: "one", api: "https://api.example", job_id: "one", label: "One", status: "queued", createdAt: Date.now() };
+  const two = { id: "two", api: "https://api.example", job_id: "two", label: "Two", status: "queued", createdAt: Date.now() };
+  queue.items = [one, two];
+  await queue.reorder(two, one);
+  assert.deepEqual(queue.items.map((item) => item.job_id), ["two", "one"]);
+  await queue.rename(two, "Mẫu STL");
+  assert.equal(two.label, "Mẫu STL");
+  two.status = "processing";
+  await queue.cancel(two);
+  assert.equal(two.status, "cancelling");
+  await queue.remove(two);
+  assert.equal(queue.items.includes(two), false);
+  assert.deepEqual(calls.map((call) => call.method), ["PUT", "PATCH", "DELETE", "DELETE"]);
+});
+
+test("cancelling during upload deletes the job returned by Colab", async () => {
+  let resolvePost;
+  const calls = [];
+  const queue = new JobQueue({ storage: memoryStorage(), pollIntervalMs: 0, fetchImpl: async (_url, options = {}) => {
+    calls.push(options.method || "GET");
+    if (options.method === "POST") return new Promise((resolve) => { resolvePost = resolve; });
+    return Response.json({ status: "deleted" });
+  } });
+  queue.start();
+  queue.enqueue([{ api: "https://api.example", label: "One", files: [new Blob(["image"])] }]);
+  const item = queue.items[0];
+  await queue.cancel(item);
+  assert.equal(item.status, "cancelling");
+  resolvePost(Response.json({ job_id: "job-1", name: "One" }));
+  await until(() => item.status === "cancelled");
+  assert.deepEqual(calls, ["POST", "DELETE"]);
 });
 
 test("Drive upload sends STL to the selected folder and makes it readable by link", async () => {

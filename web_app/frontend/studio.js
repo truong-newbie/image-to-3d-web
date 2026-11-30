@@ -135,6 +135,11 @@ export class Studio {
     return this.model !== null;
   }
 
+  setName(name) {
+    this.name = String(name || "").replace(/\.[a-z0-9]{2,5}$/i, "")
+      .replace(/[^\p{L}\p{N}_-]+/gu, "_").replace(/^_+|_+$/g, "") || "model";
+  }
+
   clear() {
     this.loadToken += 1;
     this.removeCurrent();
@@ -219,7 +224,7 @@ export class Studio {
     this.baseSize = [size.x, size.y, size.z];
     this.model = new THREE.Group();
     this.model.add(content);
-    this.name = name.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_") || "model";
+    this.setName(name);
 
     if (initialHeightMm !== null) {
       const scale = (Number(initialHeightMm) / 1000) / size.y;
@@ -356,7 +361,7 @@ export class Studio {
 
   async exportGlb() {
     const blob = await this.toGlbBlob();
-    if (blob) downloadBlob(blob, `${this.name}_edited.glb`);
+    if (blob) downloadBlob(blob, `${this.name}.glb`);
   }
 
   async captureThumbnailBlob(maxSize = 480) {
@@ -392,6 +397,6 @@ export class Studio {
 
   exportStl() {
     const blob = this.toStlBlob();
-    if (blob) downloadBlob(blob, `${this.name}_edited_mm.stl`);
+    if (blob) downloadBlob(blob, `${this.name}.stl`);
   }
 }

@@ -946,6 +946,9 @@ body {
 .job-queue-item.error span { color: #b91c1c; }
 .job-queue-item .btn { flex: 0 0 auto; }
 .job-queue-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+.job-queue-item[draggable="true"] { cursor: grab; }
+.job-queue-item.drag-over { border-color: var(--primary); background: #eff6ff; }
+.job-queue-item.dragging { opacity: 0.5; }
 
 @media (max-width: 560px) {
   .job-queue-item { flex-direction: column; align-items: stretch; }

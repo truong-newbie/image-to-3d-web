@@ -12,6 +12,11 @@ export class GlbCache {
     return this.entries.get(key)?.status || "idle";
   }
 
+  delete(key) {
+    this.entries.delete(key);
+    this.onChange();
+  }
+
   load(key, url) {
     const existing = this.entries.get(key);
     if (existing) {

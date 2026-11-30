@@ -6,6 +6,7 @@ os.environ.setdefault("SPCONV_ALGO", "native")
 
 import io
 import queue
+import re
 import shutil
 import sys
 import threading
@@ -18,7 +19,7 @@ from typing import Dict, List, Optional
 import numpy as np
 import torch
 import trimesh
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from PIL import Image
@@ -61,6 +62,17 @@ def _update_job(job_id: str, **fields) -> None:
             jobs[job_id].update(fields)
 
 
+def _cancel_requested(job_id: str) -> bool:
+    with jobs_lock:
+        return bool(jobs.get(job_id, {}).get("cancel_requested"))
+
+
+def _safe_job_name(value: str, job_id: str) -> str:
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(value or "")).strip().strip(".")
+    name = re.sub(r"\.(?:glb|stl|obj|ply|png|jpe?g|webp)$", "", name, flags=re.IGNORECASE)
+    return name[:120] or f"trellis_{job_id}"
+
+
 def _process_single_job(task: dict) -> None:
     job_id = task["job_id"]
     job_dir = Path(task["job_dir"])
@@ -70,7 +82,12 @@ def _process_single_job(task: dict) -> None:
     texture_size = task["texture_size"]
     seed = task["seed"]
 
-    images = [Image.open(job_dir / f"input_{idx}.png") for idx in range(image_count)]
+    images = []
+    for idx in range(image_count):
+        with Image.open(job_dir / f"input_{idx}.png") as source:
+            images.append(source.copy())
+    if _cancel_requested(job_id):
+        return
 
     if image_count == 1:
         _update_job(job_id, status="processing", step="Đang tạo cấu trúc 3D từ ảnh...")
@@ -83,6 +100,8 @@ def _process_single_job(task: dict) -> None:
         )
         outputs = pipeline.run_multi_image(images, seed=seed, mode=multi_algo)
 
+    if _cancel_requested(job_id):
+        return
     torch.cuda.empty_cache()
 
     _update_job(job_id, step="Đang xuất lưới 3D và texture...")
@@ -93,10 +112,14 @@ def _process_single_job(task: dict) -> None:
         texture_size=texture_size,
         verbose=False,
     )
+    if _cancel_requested(job_id):
+        return
 
     # 1. GLB (Y-up, có màu/texture để xem trên web & mở Blender)
     mesh.export(str(job_dir / "model.glb"))
     _update_job(job_id, preview_ready=True, step="Mô hình 3D đã sẵn sàng; đang xuất các định dạng còn lại...")
+    if _cancel_requested(job_id):
+        return
 
     # 2. STL (xoay sang Z-up chuẩn phần mềm in 3D)
     stl_mesh = trimesh.Trimesh(vertices=mesh.vertices.copy(), faces=mesh.faces.copy())
@@ -151,8 +174,13 @@ def _worker_loop() -> None:
     while True:
         task = job_queue.get()
         job_id = task["job_id"]
+        with jobs_lock:
+            job = jobs.get(job_id)
+            if job is not None:
+                job.update(status="processing", step="Đang chuẩn bị xử lý trên GPU...")
         try:
-            _process_single_job(task)
+            if job is not None:
+                _process_single_job(task)
         except Exception as exc:
             torch.cuda.empty_cache()
             _update_job(
@@ -163,6 +191,13 @@ def _worker_loop() -> None:
                 finished_at=time.time(),
             )
         finally:
+            with jobs_lock:
+                cancelled = bool(jobs.get(job_id, {}).get("cancel_requested"))
+            if cancelled:
+                shutil.rmtree(OUTPUT_ROOT / job_id, ignore_errors=True)
+                torch.cuda.empty_cache()
+                with jobs_lock:
+                    jobs.pop(job_id, None)
             job_queue.task_done()
 
 
@@ -207,6 +242,7 @@ def health() -> dict:
 async def create_job(
     files: Optional[List[UploadFile]] = File(None),
     file: Optional[UploadFile] = File(None),
+    name: str = Form(""),
     multi_algo: str = Form("stochastic"),
     simplify: float = Form(0.95),
     texture_size: int = Form(1024),
@@ -265,6 +301,7 @@ async def create_job(
 
     _cleanup_expired_jobs()
     job_id = uuid.uuid4().hex[:10]
+    safe_name = _safe_job_name(name, job_id)
     job_dir = OUTPUT_ROOT / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
     for idx, img in enumerate(parsed_images):
@@ -276,6 +313,7 @@ async def create_job(
     with jobs_lock:
         jobs[job_id] = {
             "job_id": job_id,
+            "name": safe_name,
             "status": "queued",
             "mode": "multi_view" if len(parsed_images) > 1 else "single",
             "image_count": len(parsed_images),
@@ -311,10 +349,23 @@ async def create_job(
 
     return {
         "job_id": job_id,
+        "name": safe_name,
         "status": "queued",
         "mode": "multi_view" if len(parsed_images) > 1 else "single",
         "image_count": len(parsed_images),
     }
+
+
+@app.put("/jobs/order")
+def reorder_jobs(job_ids: List[str] = Body(..., embed=True)) -> dict:
+    with job_queue.mutex:
+        queued = list(job_queue.queue)
+        by_id = {task["job_id"]: task for task in queued}
+        ordered = [by_id[job_id] for job_id in dict.fromkeys(job_ids) if job_id in by_id]
+        ordered_ids = {task["job_id"] for task in ordered}
+        job_queue.queue.clear()
+        job_queue.queue.extend(ordered + [task for task in queued if task["job_id"] not in ordered_ids])
+        return {"job_ids": [task["job_id"] for task in job_queue.queue]}
 
 
 @app.get("/jobs/{job_id}")
@@ -330,6 +381,42 @@ def get_job(job_id: str) -> dict:
             fmt: f"/jobs/{job_id}/download/{fmt}" for fmt in ("glb", "stl", "obj", "ply")
         }
     return result
+
+
+@app.patch("/jobs/{job_id}")
+def rename_job(job_id: str, name: str = Body(..., embed=True)) -> dict:
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy job.")
+        job["name"] = _safe_job_name(name, job_id)
+        return {"name": job["name"]}
+
+
+@app.delete("/jobs/{job_id}")
+def delete_job(job_id: str) -> dict:
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy job.")
+        if job["status"] == "processing":
+            job["cancel_requested"] = True
+            return {"status": "cancel_requested"}
+        jobs.pop(job_id)
+
+    # A queued task can still be in the worker queue. Remove it to free a slot.
+    removed_from_queue = False
+    with job_queue.not_full:
+        for task in job_queue.queue:
+            if task["job_id"] == job_id:
+                job_queue.queue.remove(task)
+                job_queue.not_full.notify()
+                removed_from_queue = True
+                break
+    if removed_from_queue:
+        job_queue.task_done()
+    shutil.rmtree(OUTPUT_ROOT / job_id, ignore_errors=True)
+    return {"status": "deleted"}
 
 
 @app.get("/jobs/{job_id}/download/{fmt}")
@@ -359,7 +446,7 @@ def download_model(
         return FileResponse(
             path=str(src_path),
             media_type=MEDIA_TYPES[fmt],
-            filename=f"trellis_{job_id}.{fmt}",
+            filename=f"{_safe_job_name(job.get('name'), job_id)}.{fmt}",
         )
 
     size_tag = f"{height_mm:g}".replace(".", "_")
@@ -384,5 +471,5 @@ def download_model(
     return FileResponse(
         path=str(scaled_path),
         media_type=MEDIA_TYPES[fmt],
-        filename=f"trellis_{job_id}_{size_tag}mm.{fmt}",
+        filename=f"{_safe_job_name(job.get('name'), job_id)}_{size_tag}mm.{fmt}",
     )
