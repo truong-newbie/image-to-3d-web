@@ -233,6 +233,42 @@
             <p class="dimension-note">Mô hình tạo từ ảnh được đặt cao 100 mm lúc mở; đây là kích thước giả định để bạn chỉnh lại.</p>
           </div>
 
+          <div id="librarySaveBar" class="library-save-bar hidden">
+            <div class="library-save-actions">
+              <button id="openSaveFormBtn" class="btn btn-secondary" type="button">
+                Lưu hiện vật vào thư viện
+              </button>
+              <button id="updateSavedBtn" class="btn btn-primary hidden" type="button">
+                Cập nhật bản lưu
+              </button>
+              <button id="saveAsNewBtn" class="btn btn-secondary hidden" type="button">
+                Lưu bản mới
+              </button>
+            </div>
+            <form id="saveArtifactForm" class="save-artifact-form hidden">
+              <input
+                id="artifactNameInput"
+                type="text"
+                maxlength="120"
+                placeholder="Tên hiện vật (vd: Tháp chóp đồng)"
+                required
+              />
+              <input
+                id="artifactNoteInput"
+                type="text"
+                maxlength="500"
+                placeholder="Ghi chú ngắn (tùy chọn)"
+              />
+              <div class="save-form-btns">
+                <button id="confirmSaveBtn" class="btn btn-primary btn-small" type="submit">
+                  Xác nhận lưu
+                </button>
+                <button id="cancelSaveBtn" class="btn btn-ghost btn-small" type="button">Hủy</button>
+              </div>
+            </form>
+            <div id="librarySaveMsg" class="library-save-msg hidden"></div>
+          </div>
+
           <div class="export-actions">
             <button id="exportGlbBtn" class="btn btn-primary" type="button">Xuất GLB đã sửa</button>
             <button id="exportStlBtn" class="btn btn-secondary" type="button">Xuất STL đã sửa (mm)</button>
@@ -262,6 +298,22 @@
         </div>
       </section>
     </main>
+
+    <section id="librarySection" class="card library-section">
+      <div class="panel-header-row">
+        <h2 class="panel-title">3. Thư viện hiện vật đã lưu (Local)</h2>
+        <button id="refreshLibraryBtn" class="btn btn-small btn-secondary" type="button">Làm mới</button>
+      </div>
+      <p id="libraryUnavailableMsg" class="library-empty hidden">
+        Đang chạy chế độ web tĩnh (không lưu ổ cứng). Để bật Thư viện hiện vật local, hãy chạy
+        <code>python web_app/local_app.py</code> thay cho <code>http.server</code>.
+      </p>
+      <p id="libraryEmptyMsg" class="library-empty hidden">
+        Chưa có hiện vật nào được lưu. Tạo hoặc mở 1 mô hình 3D ở trên rồi bấm
+        <strong>Lưu hiện vật vào thư viện</strong>.
+      </p>
+      <div id="libraryGrid" class="library-grid hidden"></div>
+    </section>
   </div>
 
   <script type="module" src="./app.js"></script>

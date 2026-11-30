@@ -341,12 +341,37 @@ export class Studio {
     this.applyTransform(this.history[this.historyIndex]);
   }
 
-  async exportGlb() {
-    if (!this.model) return;
+  async toGlbBlob() {
+    if (!this.model) return null;
     const exportScene = new THREE.Scene();
     exportScene.add(this.model.clone(true));
     const data = await new GLTFExporter().parseAsync(exportScene, { binary: true });
-    downloadBlob(new Blob([data], { type: model/gltf-binary }), \_edited.glb\);
+    return new Blob([data], { type: "model/gltf-binary" });
+  }
+
+  async exportGlb() {
+    const blob = await this.toGlbBlob();
+    if (blob) downloadBlob(blob, `${this.name}_edited.glb`);
+  }
+
+  async captureThumbnailBlob(maxSize = 480) {
+    if (!this.model) return null;
+    this.orbit.update();
+    this.renderer.render(this.scene, this.camera);
+    const src = this.renderer.domElement;
+    if (!src || src.width <= 0 || src.height <= 0) return null;
+
+    const scale = Math.min(1, maxSize / Math.max(src.width, src.height));
+    const w = Math.max(64, Math.round(src.width * scale));
+    const h = Math.max(64, Math.round(src.height * scale));
+    const out = document.createElement("canvas");
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = "#f1f5f9";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(src, 0, 0, w, h);
+    return new Promise((resolve) => out.toBlob(resolve, "image/png"));
   }
 
   exportStl() {

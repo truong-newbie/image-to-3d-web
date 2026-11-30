@@ -99,6 +99,27 @@ export class ImageRegionEditor {
     this.onChange();
   }
 
+  getQuad(file) {
+    if (!file) return DEFAULT_QUAD();
+    return this.getState(file).quad.map((pt) => ({ x: pt.x, y: pt.y }));
+  }
+
+  setQuad(file, points) {
+    if (!file || !Array.isArray(points) || points.length !== 4) return;
+    const valid = points.every(
+      (pt) => pt && Number.isFinite(Number(pt.x)) && Number.isFinite(Number(pt.y))
+    );
+    if (!valid) return;
+    const st = this.getState(file);
+    st.quad = points.map((pt) => ({
+      x: clamp01(Number(pt.x)),
+      y: clamp01(Number(pt.y)),
+    }));
+    if (file === this.activeFile) {
+      this.render();
+    }
+  }
+
   isCropped(file) {
     if (!file) return false;
     const { crop } = this.getState(file);

@@ -3,6 +3,13 @@ import { ImageRegionEditor } from "./image_editor.js";
 import { buildFramedArtwork } from "./frame_builder.js";
 import { buildSolidFromCanvases } from "./solid_builder.js";
 import { SOLID_PRESETS } from "./solid_math.mjs";
+import {
+  artifactFileUrl,
+  deleteArtifact,
+  probeAndListArtifacts,
+  renameArtifact,
+  saveArtifactToLibrary,
+} from "./library_client.js";
 
 const STORAGE_KEY = "trellis_api_url";
 const MAX_IMAGES = 12;
@@ -70,6 +77,21 @@ const exportGlbBtn = document.getElementById("exportGlbBtn");
 const exportStlBtn = document.getElementById("exportStlBtn");
 const originalDownloads = document.getElementById("originalDownloads");
 const downloadBtns = document.querySelectorAll(".btn-download");
+const librarySaveBar = document.getElementById("librarySaveBar");
+const openSaveFormBtn = document.getElementById("openSaveFormBtn");
+const updateSavedBtn = document.getElementById("updateSavedBtn");
+const saveAsNewBtn = document.getElementById("saveAsNewBtn");
+const saveArtifactForm = document.getElementById("saveArtifactForm");
+const artifactNameInput = document.getElementById("artifactNameInput");
+const artifactNoteInput = document.getElementById("artifactNoteInput");
+const confirmSaveBtn = document.getElementById("confirmSaveBtn");
+const cancelSaveBtn = document.getElementById("cancelSaveBtn");
+const librarySaveMsg = document.getElementById("librarySaveMsg");
+const librarySection = document.getElementById("librarySection");
+const refreshLibraryBtn = document.getElementById("refreshLibraryBtn");
+const libraryUnavailableMsg = document.getElementById("libraryUnavailableMsg");
+const libraryEmptyMsg = document.getElementById("libraryEmptyMsg");
+const libraryGrid = document.getElementById("libraryGrid");
 
 let selectedFiles = [];
 let activeInputIndex = 0;
@@ -78,6 +100,11 @@ let batchResults = []; // [{ label, job_id, status, step, extents_xyz, vertices,
 let activeResultIndex = -1;
 let isProcessing = false;
 let selectionToken = 0;
+let libraryAvailable = false;
+let libraryItems = [];
+let activeLibraryId = null;
+let activeArtifactSource = null;
+let isSavingArtifact = false;
 const studio = new Studio(studioCanvas, updateStudioPanel);
 const regionEditor = new ImageRegionEditor(regionCanvas, updateEditorLabels);
 
@@ -317,10 +344,14 @@ function addFiles(fileList) {
     showError(`Chỉ hỗ trợ tối đa ${MAX_IMAGES} ảnh.`);
     return;
   }
+  activeLibraryId = null;
+  activeArtifactSource = null;
   selectedFiles.push(...incoming.slice(0, spaceLeft));
   if (incoming.length > spaceLeft) {
     showError(`Đã lấy ${spaceLeft} ảnh đầu tiên (giới hạn tối đa ${MAX_IMAGES} ảnh).`);
   }
+  renderLibraryGrid();
+  syncLibrarySaveBar();
   renderThumbnails();
 }
 
@@ -411,10 +442,14 @@ async function selectResult(idx) {
     });
     if (!loaded || requestId !== selectionToken) return;
     if (item.editorState) studio.restoreProjectState(item.editorState);
+    activeLibraryId = null;
+    activeArtifactSource = { kind: "trellis", preset: "trellis", solidParams: null, sourceFiles: [] };
     viewerEmpty.classList.add("hidden");
     resultSection.classList.remove("hidden");
     originalDownloads.classList.remove("hidden");
     meshStats.textContent = `${item.label} • ${item.vertices.toLocaleString()} đỉnh • ${item.faces.toLocaleString()} mặt`;
+    renderLibraryGrid();
+    syncLibrarySaveBar();
     updateStudioPanel();
   } catch (error) {
     if (requestId !== selectionToken) return;
@@ -441,10 +476,14 @@ async function openLocalGlb(file) {
   try {
     const loaded = await studio.loadFromFile(file);
     if (!loaded || requestId !== selectionToken) return;
+    activeLibraryId = null;
+    activeArtifactSource = { kind: "trellis", preset: "trellis", solidParams: null, sourceFiles: [] };
     viewerEmpty.classList.add("hidden");
     resultSection.classList.remove("hidden");
     originalDownloads.classList.add("hidden");
     meshStats.textContent = `File từ máy: ${file.name}`;
+    renderLibraryGrid();
+    syncLibrarySaveBar();
     updateStudioPanel();
   } catch (error) {
     if (requestId !== selectionToken) return;
@@ -457,10 +496,14 @@ function openSample() {
   leaveCurrentResult();
   selectionToken += 1;
   studio.loadSample();
+  activeLibraryId = null;
+  activeArtifactSource = { kind: "trellis", preset: "trellis", solidParams: null, sourceFiles: [] };
   viewerEmpty.classList.add("hidden");
   resultSection.classList.remove("hidden");
   originalDownloads.classList.add("hidden");
   meshStats.textContent = "Mẫu thử 3D • không cần kết nối Colab";
+  renderLibraryGrid();
+  syncLibrarySaveBar();
   updateStudioPanel();
 }
 
@@ -543,6 +586,12 @@ async function createOfflineSolidModel() {
       if (requestId !== selectionToken) return;
       modelGroup = buildFramedArtwork(warpedCanvas);
       statsLabel = `Khung tranh 3D (${warpedCanvas.width}×${warpedCanvas.height} px) • chạy trên trình duyệt`;
+      activeArtifactSource = {
+        kind: "frame",
+        preset: "frame",
+        solidParams: null,
+        sourceFiles: [activeFile],
+      };
     } else {
       const faceFiles = selectedFiles.slice(0, 4);
       const warpedCanvases = [];
@@ -561,6 +610,12 @@ async function createOfflineSolidModel() {
       const title = preset === "pyramid" ? "Khối chóp 4 mặt" : "Khối hộp / Bia 3D";
       statsLabel = `${title} (${warpedCanvases.length} ảnh mặt) • chạy trên trình duyệt`;
       modelName = faceFiles.length > 1 ? `${preset}_${faceFiles.length}_faces` : faceFiles[0].name;
+      activeArtifactSource = {
+        kind: preset,
+        preset,
+        solidParams: { topRatio, depthRatio },
+        sourceFiles: faceFiles,
+      };
     }
 
     if (requestId !== selectionToken) return;
@@ -569,6 +624,7 @@ async function createOfflineSolidModel() {
     resultSection.classList.remove("hidden");
     originalDownloads.classList.add("hidden");
     meshStats.textContent = statsLabel;
+    syncLibrarySaveBar();
     updateStudioPanel();
   } catch (err) {
     showError(err.message || "Không tạo được khối 3D trên trình duyệt.");
@@ -600,6 +656,10 @@ async function startProcess() {
 
   const mode = selectedFiles.length === 1 ? "single" : getSelectedMode();
   selectionToken += 1;
+  activeLibraryId = null;
+  activeArtifactSource = null;
+  renderLibraryGrid();
+  syncLibrarySaveBar();
   studio.clear();
   batchResults = [];
   activeResultIndex = -1;
@@ -692,11 +752,15 @@ imageInput.addEventListener("change", (e) => {
   imageInput.value = "";
 });
 addMoreBtn.addEventListener("click", () => imageInput.click());
-clearAllBtn.addEventListener("click", () => {
-  selectedFiles = [];
-  activeInputIndex = 0;
-  renderThumbnails();
-});
+  clearAllBtn.addEventListener("click", () => {
+    selectedFiles = [];
+    activeInputIndex = 0;
+    activeLibraryId = null;
+    activeArtifactSource = null;
+    renderLibraryGrid();
+    syncLibrarySaveBar();
+    renderThumbnails();
+  });
 workflowInputs.forEach((input) => {
   input.addEventListener("change", () => syncEditorView());
 });
@@ -806,3 +870,366 @@ if (initialApi) {
   updateProcessBtnState();
   checkServer();
 }
+
+function formatKindLabel(kind) {
+  const labels = {
+    trellis: "TRELLIS",
+    frame: "Tranh 3D",
+    pyramid: "Khối chóp",
+    box: "Khối hộp",
+  };
+  return labels[kind] || "3D";
+}
+
+function showLibrarySaveStatus(message) {
+  if (!message) {
+    librarySaveMsg.classList.add("hidden");
+    librarySaveMsg.textContent = "";
+    return;
+  }
+  librarySaveMsg.textContent = message;
+  librarySaveMsg.classList.remove("hidden");
+}
+
+function syncLibrarySaveBar() {
+  const showBar = libraryAvailable && studio.hasModel();
+  librarySaveBar.classList.toggle("hidden", !showBar);
+  if (!showBar) {
+    saveArtifactForm.classList.add("hidden");
+    showLibrarySaveStatus("");
+    return;
+  }
+  const hasExisting = Boolean(activeLibraryId);
+  openSaveFormBtn.classList.toggle("hidden", hasExisting);
+  updateSavedBtn.classList.toggle("hidden", !hasExisting);
+  saveAsNewBtn.classList.toggle("hidden", !hasExisting);
+  openSaveFormBtn.disabled = isSavingArtifact;
+  updateSavedBtn.disabled = isSavingArtifact;
+  saveAsNewBtn.disabled = isSavingArtifact;
+  confirmSaveBtn.disabled = isSavingArtifact;
+}
+
+function openSaveForm(defaultName = "") {
+  showLibrarySaveStatus("");
+  const currentItem = activeLibraryId ? libraryItems.find((it) => it.id === activeLibraryId) : null;
+  const fallbackName =
+    defaultName ||
+    currentItem?.name ||
+    (selectedFiles[0]?.name ? selectedFiles[0].name.replace(/\.[^.]+$/, "") : "Hiện vật 3D");
+  artifactNameInput.value = fallbackName;
+  artifactNoteInput.value = currentItem?.note || "";
+  saveArtifactForm.classList.remove("hidden");
+  artifactNameInput.focus();
+  artifactNameInput.select();
+}
+
+function collectSaveInputs() {
+  const src = activeArtifactSource || {
+    kind: "trellis",
+    preset: "trellis",
+    solidParams: null,
+    sourceFiles: [],
+  };
+  if (src.kind === "trellis") {
+    return { src, inputFiles: [], inputFacesMeta: [] };
+  }
+  const files =
+    src.sourceFiles && src.sourceFiles.length > 0
+      ? src.sourceFiles
+      : selectedFiles.slice(0, src.kind === "frame" ? 1 : 4);
+
+  const inputFiles = [];
+  const inputFacesMeta = [];
+  files.forEach((file, idx) => {
+    const extMatch = (file.name || "").match(/\.(png|jpg|jpeg|webp)$/i);
+    const ext = extMatch ? extMatch[0].toLowerCase() : ".png";
+    const filename = `face_${idx}${ext}`;
+    inputFiles.push({ filename, file });
+    inputFacesMeta.push({
+      filename,
+      original_name: file.name || filename,
+      quad: regionEditor.getQuad(file),
+    });
+  });
+  return { src, inputFiles, inputFacesMeta };
+}
+
+async function persistArtifact({ updateExisting }) {
+  if (!libraryAvailable || !studio.hasModel() || isSavingArtifact) return;
+  const currentItem = updateExisting
+    ? libraryItems.find((it) => it.id === activeLibraryId)
+    : null;
+  const name = updateExisting
+    ? currentItem?.name || "Hiện vật 3D"
+    : artifactNameInput.value.trim() || "Hiện vật 3D";
+  const note = updateExisting ? currentItem?.note || "" : artifactNoteInput.value.trim();
+
+  const saveToken = selectionToken;
+  isSavingArtifact = true;
+  syncLibrarySaveBar();
+  showLibrarySaveStatus("Đang lưu mô hình vào thư viện local...");
+  hideError();
+
+  try {
+    const [glbBlob, thumbBlob] = await Promise.all([
+      studio.toGlbBlob(),
+      studio.captureThumbnailBlob(),
+    ]);
+    if (saveToken !== selectionToken) return;
+    const { src, inputFiles, inputFacesMeta } = collectSaveInputs();
+    const saved = await saveArtifactToLibrary({
+      existingId: updateExisting ? activeLibraryId : null,
+      meta: {
+        name,
+        note,
+        kind: src.kind,
+        preset: src.preset,
+        solid_params: src.solidParams,
+        dimensions_mm: studio.getDimensionsMm(),
+        input_faces: inputFacesMeta,
+      },
+      glbBlob,
+      thumbBlob,
+      inputFiles,
+    });
+    if (saveToken !== selectionToken) {
+      await refreshLibrary();
+      return;
+    }
+    activeLibraryId = saved.id;
+    saveArtifactForm.classList.add("hidden");
+    await refreshLibrary();
+    showLibrarySaveStatus(
+      updateExisting ? `Đã cập nhật "${saved.name}".` : `Đã lưu "${saved.name}" vào thư viện.`
+    );
+  } catch (err) {
+    if (saveToken === selectionToken) {
+      showLibrarySaveStatus("");
+      showError(err.message || "Không lưu được hiện vật.");
+    }
+  } finally {
+    isSavingArtifact = false;
+    syncLibrarySaveBar();
+  }
+}
+
+async function openLibraryArtifact(item) {
+  leaveCurrentResult();
+  const requestId = ++selectionToken;
+  hideError();
+  studio.clear();
+  viewerEmpty.textContent = `Đang mở "${item.name}" từ thư viện...`;
+  viewerEmpty.classList.remove("hidden");
+  resultSection.classList.add("hidden");
+
+  try {
+    const loaded = await studio.loadFromUrl(
+      artifactFileUrl(item.id, "model.glb", item.updated_at),
+      { name: item.name, initialHeightMm: null }
+    );
+    if (!loaded || requestId !== selectionToken) return;
+
+    if (
+      item.kind !== "trellis" &&
+      Array.isArray(item.input_faces) &&
+      item.input_faces.length > 0
+    ) {
+      const loadedFiles = [];
+      for (const face of item.input_faces) {
+        const res = await fetch(
+          artifactFileUrl(item.id, `inputs/${face.filename}`, item.updated_at),
+          { cache: "no-store" }
+        );
+        if (!res.ok) throw new Error(`Không tải được ảnh gốc ${face.filename}.`);
+        const blob = await res.blob();
+        loadedFiles.push(
+          new File([blob], face.original_name || face.filename, {
+            type: blob.type || "image/png",
+          })
+        );
+      }
+      if (requestId !== selectionToken) return;
+
+      activeLibraryId = item.id;
+      selectedFiles = loadedFiles;
+      activeInputIndex = 0;
+
+      const wfRadio = document.querySelector('input[name="workflowType"][value="frame"]');
+      if (wfRadio) wfRadio.checked = true;
+      const presetVal = item.preset || item.kind;
+      const presetRadio = document.querySelector(`input[name="solidPreset"][value="${presetVal}"]`);
+      if (presetRadio) presetRadio.checked = true;
+
+      if (item.solid_params) {
+        if (Number.isFinite(item.solid_params.topRatio)) {
+          topRatioInput.value = String(Math.round(item.solid_params.topRatio * 100));
+        }
+        if (Number.isFinite(item.solid_params.depthRatio)) {
+          depthRatioInput.value = String(Math.round(item.solid_params.depthRatio * 100));
+        }
+      }
+
+      renderThumbnails();
+      loadedFiles.forEach((file, idx) => {
+        const quad = item.input_faces[idx]?.quad;
+        if (quad) regionEditor.setQuad(file, quad);
+      });
+      activeArtifactSource = {
+        kind: item.kind,
+        preset: presetVal,
+        solidParams: item.solid_params || null,
+        sourceFiles: loadedFiles,
+      };
+      meshStats.textContent = `Đã mở từ thư viện: ${item.name} • có thể chỉnh góc/kích thước`;
+    } else {
+      activeLibraryId = item.id;
+      activeArtifactSource = {
+        kind: "trellis",
+        preset: "trellis",
+        solidParams: null,
+        sourceFiles: [],
+      };
+      meshStats.textContent = `Đã mở từ thư viện: ${item.name}`;
+    }
+
+    viewerEmpty.classList.add("hidden");
+    resultSection.classList.remove("hidden");
+    originalDownloads.classList.add("hidden");
+    syncLibrarySaveBar();
+    updateStudioPanel();
+    renderLibraryGrid();
+  } catch (err) {
+    if (requestId !== selectionToken) return;
+    viewerEmpty.textContent = "Không mở được hiện vật đã lưu.";
+    showError(err.message || "Không mở được hiện vật.");
+  }
+}
+
+function renderLibraryGrid() {
+  libraryGrid.innerHTML = "";
+  if (!libraryAvailable) {
+    libraryUnavailableMsg.classList.remove("hidden");
+    libraryEmptyMsg.classList.add("hidden");
+    libraryGrid.classList.add("hidden");
+    return;
+  }
+
+  libraryUnavailableMsg.classList.add("hidden");
+  if (libraryItems.length === 0) {
+    libraryEmptyMsg.classList.remove("hidden");
+    libraryGrid.classList.add("hidden");
+    return;
+  }
+
+  libraryEmptyMsg.classList.add("hidden");
+  libraryGrid.classList.remove("hidden");
+
+  libraryItems.forEach((item) => {
+    const card = document.createElement("article");
+    card.className = "library-card" + (item.id === activeLibraryId ? " active" : "");
+
+    if (item.has_thumb) {
+      const img = document.createElement("img");
+      img.className = "library-thumb";
+      img.alt = item.name;
+      img.src = artifactFileUrl(item.id, "thumb.png", item.updated_at);
+      card.appendChild(img);
+    }
+
+    const body = document.createElement("div");
+    body.className = "library-card-body";
+
+    const title = document.createElement("h3");
+    title.className = "library-card-title";
+    title.textContent = item.name;
+    body.appendChild(title);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "library-card-meta";
+    const badge = document.createElement("span");
+    badge.className = "library-badge";
+    badge.textContent = formatKindLabel(item.kind);
+    const dateSpan = document.createElement("span");
+    dateSpan.textContent = item.updated_at
+      ? new Date(item.updated_at).toLocaleDateString("vi-VN")
+      : "";
+    metaRow.append(badge, dateSpan);
+    body.appendChild(metaRow);
+
+    if (item.note) {
+      const noteP = document.createElement("p");
+      noteP.className = "library-card-note";
+      noteP.textContent = item.note;
+      body.appendChild(noteP);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "library-card-actions";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn btn-primary btn-small";
+    openBtn.textContent = "Mở";
+    openBtn.addEventListener("click", () => openLibraryArtifact(item));
+
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "btn btn-secondary btn-small";
+    renameBtn.textContent = "Sửa";
+    renameBtn.addEventListener("click", async () => {
+      const nextName = window.prompt("Tên hiện vật:", item.name);
+      if (nextName === null) return;
+      const nextNote = window.prompt("Ghi chú:", item.note || "");
+      if (nextNote === null) return;
+      try {
+        await renameArtifact(item.id, { name: nextName, note: nextNote });
+        await refreshLibrary();
+      } catch (err) {
+        showError(err.message || "Không sửa được tên hiện vật.");
+      }
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-ghost btn-small";
+    delBtn.textContent = "Xóa";
+    delBtn.addEventListener("click", async () => {
+      if (!window.confirm(`Xóa "${item.name}" khỏi thư viện local?`)) return;
+      try {
+        await deleteArtifact(item.id);
+        if (activeLibraryId === item.id) {
+          activeLibraryId = null;
+          syncLibrarySaveBar();
+        }
+        await refreshLibrary();
+      } catch (err) {
+        showError(err.message || "Không xóa được hiện vật.");
+      }
+    });
+
+    actions.append(openBtn, renameBtn, delBtn);
+    body.appendChild(actions);
+    card.appendChild(body);
+    libraryGrid.appendChild(card);
+  });
+}
+
+async function refreshLibrary() {
+  const result = await probeAndListArtifacts();
+  libraryAvailable = result.available;
+  libraryItems = result.items;
+  renderLibraryGrid();
+  syncLibrarySaveBar();
+}
+
+openSaveFormBtn.addEventListener("click", () => openSaveForm());
+saveAsNewBtn.addEventListener("click", () => openSaveForm());
+cancelSaveBtn.addEventListener("click", () => saveArtifactForm.classList.add("hidden"));
+saveArtifactForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  persistArtifact({ updateExisting: false });
+});
+updateSavedBtn.addEventListener("click", () => persistArtifact({ updateExisting: true }));
+refreshLibraryBtn.addEventListener("click", () => refreshLibrary());
+
+refreshLibrary();
