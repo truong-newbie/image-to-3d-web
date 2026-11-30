@@ -169,6 +169,11 @@ export class Studio {
     return this.parseBuffer(buffer, token, { name: file.name });
   }
 
+  loadFromBuffer(buffer, options = {}) {
+    const token = ++this.loadToken;
+    return this.parseBuffer(buffer, token, options);
+  }
+
   async parseBuffer(buffer, token, options) {
     const gltf = await this.loader.parseAsync(buffer, "");
     if (token !== this.loadToken) {

@@ -134,6 +134,7 @@ export class JobQueue {
         const job = await response.json();
         failures = 0;
         item.status = job.status;
+        item.preview_ready = Boolean(job.preview_ready || job.status === "done");
         item.step = job.step || (job.status === "queued" ? "Đang chờ GPU..." : "Đang xử lý...");
         if (job.status === "done") {
           item.extents_xyz = job.extents_xyz;
@@ -167,6 +168,7 @@ export class JobQueue {
         status: item.status,
         step: item.step,
         error: item.error,
+        preview_ready: item.preview_ready,
         extents_xyz: item.extents_xyz,
         vertices: item.vertices,
         faces: item.faces,

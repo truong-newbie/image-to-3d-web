@@ -1,9 +1,10 @@
-import { Studio } from "./studio.js?v=stl-drive-1";
+import { Studio } from "./studio.js?v=glb-prefetch-2";
 import { ImageRegionEditor } from "./image_editor.js";
 import { buildFramedArtwork } from "./frame_builder.js";
 import { buildSolidFromCanvases } from "./solid_builder.js";
 import { SOLID_PRESETS } from "./solid_math.mjs";
-import { JobQueue } from "./job_queue.mjs?v=queue-fetch-1";
+import { JobQueue } from "./job_queue.mjs?v=glb-prefetch-2";
+import { GlbCache } from "./glb_cache.mjs";
 import { clearDriveToken, requestDriveToken, uploadStlToDrive, validGoogleClientId } from "./drive_client.mjs?v=queue-fetch-1";
 import {
   artifactFileUrl,
@@ -121,11 +122,34 @@ let activeArtifactSource = null;
 let isSavingArtifact = false;
 const studio = new Studio(studioCanvas, updateStudioPanel);
 const regionEditor = new ImageRegionEditor(regionCanvas, updateEditorLabels);
+const glbCache = new GlbCache({ onChange: () => renderJobQueue() });
+const prefetchAttempted = new Set();
+let prefetchChain = Promise.resolve();
 const jobQueue = new JobQueue({ onChange(items) {
   batchResults = items;
   renderBatchTabs();
   renderJobQueue();
+  prefetchAvailableModels(items);
 } });
+
+function modelCacheKey(item) {
+  return `${item.api}|${item.job_id}`;
+}
+
+function modelGlbUrl(item) {
+  return `${item.api}/jobs/${item.job_id}/download/glb`;
+}
+
+function prefetchAvailableModels(items) {
+  for (const item of items.filter((entry) => (entry.status === "done" || entry.preview_ready) && entry.job_id).slice(-2)) {
+    const key = modelCacheKey(item);
+    if (prefetchAttempted.has(key)) continue;
+    prefetchAttempted.add(key);
+    prefetchChain = prefetchChain.then(async () => {
+      if (item.status === "done" || item.preview_ready) await glbCache.load(key, modelGlbUrl(item));
+    }).catch(() => {});
+  }
+}
 
 function getApiBase() {
   return apiUrlInput.value.trim().replace(/\/+$/, "");
@@ -448,7 +472,11 @@ function renderJobQueue() {
     const name = document.createElement("strong");
     name.textContent = `${item.status === "done" ? "✅" : item.status === "error" ? "❌" : "⏳"} ${item.label}`;
     const step = document.createElement("span");
-    step.textContent = item.status === "done" ? "Hoàn tất. Bấm Mở để xem và chỉnh sửa." : item.step;
+    const cached = item.status === "done" ? glbCache.status(modelCacheKey(item)) : "idle";
+    step.textContent = item.status !== "done" ? item.step
+      : cached === "ready" ? "Mô hình đã sẵn sàng. Bấm Mở 3D."
+      : cached === "loading" ? "Hoàn tất. Đang tải sẵn mô hình để mở nhanh..."
+      : "Hoàn tất. Bấm Mở 3D để xem và chỉnh sửa.";
     info.append(name, step);
     row.appendChild(info);
     if (item.status === "done") {
@@ -488,13 +516,18 @@ async function selectResult(idx) {
   const requestId = ++selectionToken;
   renderBatchTabs();
   studio.clear();
-  viewerEmpty.textContent = "Đang mở mô hình trong Studio...";
+  const cacheKey = modelCacheKey(item);
+  viewerEmpty.textContent = glbCache.status(cacheKey) === "ready"
+    ? "Đang dựng mô hình trong Studio..." : "Đang tải mô hình từ Colab...";
   viewerEmpty.classList.remove("hidden");
   resultSection.classList.add("hidden");
+  studioCanvas.scrollIntoView({ behavior: "smooth", block: "center" });
 
-  const api = item.api || getApiBase();
   try {
-    const loaded = await studio.loadFromUrl(`${api}/jobs/${item.job_id}/download/glb`, {
+    const buffer = await glbCache.load(cacheKey, modelGlbUrl(item));
+    if (requestId !== selectionToken) return;
+    viewerEmpty.textContent = "Đang dựng mô hình trong Studio...";
+    const loaded = await studio.loadFromBuffer(buffer, {
       name: item.label,
       initialHeightMm: 100,
     });

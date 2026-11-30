@@ -64,6 +64,26 @@ test("queue uses the browser fetch receiver when no fetch is injected", async ()
   }
 });
 
+test("queue exposes a GLB as soon as the backend marks it ready", async () => {
+  let polls = 0;
+  const queue = new JobQueue({
+    storage: memoryStorage(),
+    pollIntervalMs: 0,
+    fetchImpl: async (_url, options = {}) => {
+      if (options.method === "POST") return Response.json({ job_id: "job-1" });
+      polls += 1;
+      return Response.json(polls === 1
+        ? { status: "processing", preview_ready: true, step: "Exporting other files" }
+        : { status: "done", step: "Done" });
+    },
+  });
+  queue.start();
+  queue.enqueue([{ api: "https://api.example", label: "One", files: [new Blob(["one"])] }]);
+  await until(() => queue.items[0]?.preview_ready === true);
+  assert.equal(queue.items[0].preview_ready, true);
+  await until(() => queue.items[0]?.status === "done");
+});
+
 test("Drive upload sends STL to the selected folder and makes it readable by link", async () => {
   const calls = [];
   const fetchImpl = async (url, options) => {

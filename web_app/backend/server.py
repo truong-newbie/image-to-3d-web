@@ -96,6 +96,7 @@ def _process_single_job(task: dict) -> None:
 
     # 1. GLB (Y-up, có màu/texture để xem trên web & mở Blender)
     mesh.export(str(job_dir / "model.glb"))
+    _update_job(job_id, preview_ready=True, step="Mô hình 3D đã sẵn sàng; đang xuất các định dạng còn lại...")
 
     # 2. STL (xoay sang Z-up chuẩn phần mềm in 3D)
     stl_mesh = trimesh.Trimesh(vertices=mesh.vertices.copy(), faces=mesh.faces.copy())
@@ -280,6 +281,7 @@ async def create_job(
             "image_count": len(parsed_images),
             "step": "Đang chờ trong hàng đợi...",
             "error": None,
+            "preview_ready": False,
             "extents_xyz": None,
             "vertices": None,
             "faces": None,
@@ -344,7 +346,7 @@ def download_model(
         job = jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Không tìm thấy job.")
-    if job["status"] != "done":
+    if job["status"] != "done" and not (fmt == "glb" and height_mm <= 0 and job.get("preview_ready")):
         raise HTTPException(status_code=409, detail="Mô hình chưa xử lý xong.")
 
     job_dir = OUTPUT_ROOT / job_id

@@ -142,3 +142,16 @@ def test_expired_results_are_deleted(api):
     server._cleanup_expired_jobs(now=server.JOB_TTL_SECONDS + 2.0)
     assert "oldjob" not in server.jobs
     assert not job_dir.exists()
+
+
+def test_glb_can_be_prefetched_while_other_formats_are_exporting(api):
+    client, server, output = api
+    job_dir = output / "earlyglb"
+    job_dir.mkdir()
+    (job_dir / "model.glb").write_bytes(b"glTF")
+    server.jobs["earlyglb"] = {"status": "processing", "preview_ready": False}
+    assert client.get("/jobs/earlyglb/download/glb").status_code == 409
+    server.jobs["earlyglb"]["preview_ready"] = True
+    assert client.get("/jobs/earlyglb/download/glb").content == b"glTF"
+    assert client.get("/jobs/earlyglb/download/stl").status_code == 409
+    assert client.get("/jobs/earlyglb/download/glb?height_mm=100").status_code == 409
