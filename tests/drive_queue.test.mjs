@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JobQueue } from "../web_app/frontend/job_queue.mjs";
-import { DRIVE_FOLDER_ID, uploadGlbToDrive } from "../web_app/frontend/drive_client.mjs";
+import { DRIVE_FOLDER_ID, uploadStlToDrive } from "../web_app/frontend/drive_client.mjs";
 
 const memoryStorage = () => {
   const values = new Map();
@@ -43,7 +43,7 @@ test("queue submits multiple jobs without waiting for each result and restores t
   assert.deepEqual(restored.items.map((item) => item.status), ["done", "done"]);
 });
 
-test("Drive upload uses the selected folder and makes the GLB readable by link", async () => {
+test("Drive upload sends STL to the selected folder and makes it readable by link", async () => {
   const calls = [];
   const fetchImpl = async (url, options) => {
     calls.push({ url, options });
@@ -51,12 +51,15 @@ test("Drive upload uses the selected folder and makes the GLB readable by link",
       return new Response(null, { status: 200, headers: { Location: "https://www.googleapis.com/upload/drive/v3/files?upload_id=one" } });
     }
     if (options.method === "PUT") {
-      return Response.json({ id: "file-1", name: "model.glb", parents: [DRIVE_FOLDER_ID], webViewLink: "https://drive.google.com/file/d/file-1/view" });
+      return Response.json({ id: "file-1", name: "model.stl", parents: [DRIVE_FOLDER_ID], webViewLink: "https://drive.google.com/file/d/file-1/view" });
     }
     return Response.json({ id: "permission-1" });
   };
-  const result = await uploadGlbToDrive(new Blob(["glb"]), "model", "test-token", { fetchImpl });
+  const result = await uploadStlToDrive(new Blob(["stl"], { type: "model/stl" }), "model", "test-token", { fetchImpl });
   assert.equal(result.url, "https://drive.google.com/file/d/file-1/view");
   assert.deepEqual(JSON.parse(calls[0].options.body).parents, [DRIVE_FOLDER_ID]);
+  assert.equal(JSON.parse(calls[0].options.body).name, "model.stl");
+  assert.equal(calls[0].options.headers["X-Upload-Content-Type"], "model/stl");
+  assert.equal(calls[1].options.headers["Content-Type"], "model/stl");
   assert.deepEqual(JSON.parse(calls[2].options.body), { type: "anyone", role: "reader", allowFileDiscovery: false });
 });

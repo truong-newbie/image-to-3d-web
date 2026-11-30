@@ -374,14 +374,19 @@ export class Studio {
     return new Promise((resolve) => out.toBlob(resolve, "image/png"));
   }
 
-  exportStl() {
-    if (!this.model) return;
+  toStlBlob() {
+    if (!this.model) return null;
     const exportRoot = new THREE.Group();
     exportRoot.add(this.model.clone(true));
     exportRoot.rotation.x = Math.PI / 2;
     exportRoot.scale.setScalar(1000);
     exportRoot.updateMatrixWorld(true);
     const data = new STLExporter().parse(exportRoot, { binary: true });
-    downloadBlob(new Blob([data], { type: "model/stl" }), `${this.name}_edited_mm.stl`);
+    return new Blob([data], { type: "model/stl" });
+  }
+
+  exportStl() {
+    const blob = this.toStlBlob();
+    if (blob) downloadBlob(blob, `${this.name}_edited_mm.stl`);
   }
 }

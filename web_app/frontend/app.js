@@ -1,10 +1,10 @@
-import { Studio } from "./studio.js";
+import { Studio } from "./studio.js?v=stl-drive-1";
 import { ImageRegionEditor } from "./image_editor.js";
 import { buildFramedArtwork } from "./frame_builder.js";
 import { buildSolidFromCanvases } from "./solid_builder.js";
 import { SOLID_PRESETS } from "./solid_math.mjs";
 import { JobQueue } from "./job_queue.mjs";
-import { requestDriveToken, uploadGlbToDrive, validGoogleClientId } from "./drive_client.mjs";
+import { requestDriveToken, uploadStlToDrive, validGoogleClientId } from "./drive_client.mjs?v=stl-drive-1";
 import {
   artifactFileUrl,
   deleteArtifact,
@@ -846,9 +846,9 @@ exportDriveBtn.addEventListener("click", async () => {
   showDriveStatus("Đang đăng nhập Google...");
   try {
     const token = await tokenPromise;
-    showDriveStatus("Đang xuất GLB và tải lên Drive...");
-    const blob = await studio.toGlbBlob();
-    const result = await uploadGlbToDrive(blob, studio.name, token);
+    showDriveStatus("Đang xuất STL (mm) và tải lên Drive...");
+    const blob = studio.toStlBlob();
+    const result = await uploadStlToDrive(blob, `${studio.name}_edited_mm`, token);
     driveFileLink.href = result.url;
     driveFileLink.textContent = "Mở file trên Google Drive";
     copyDriveLinkBtn.disabled = false;

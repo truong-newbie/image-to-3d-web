@@ -48,16 +48,16 @@ async function driveJson(response, fallback) {
   throw new Error(body.error?.message || `${fallback} (HTTP ${response.status}).`);
 }
 
-export async function uploadGlbToDrive(blob, filename, token, { fetchImpl = fetch, folderId = DRIVE_FOLDER_ID } = {}) {
-  if (!blob?.size) throw new Error("Không có mô hình GLB để tải lên.");
-  const name = `${String(filename || "hien-vat-3d").replace(/[\\/]/g, "-").replace(/\.glb$/i, "").trim() || "hien-vat-3d"}.glb`;
-  const metadata = { name, mimeType: "model/gltf-binary", parents: [folderId] };
+export async function uploadStlToDrive(blob, filename, token, { fetchImpl = fetch, folderId = DRIVE_FOLDER_ID } = {}) {
+  if (!blob?.size) throw new Error("Không có mô hình STL để tải lên.");
+  const name = `${String(filename || "hien-vat-3d").replace(/[\\/]/g, "-").replace(/\.stl$/i, "").trim() || "hien-vat-3d"}.stl`;
+  const metadata = { name, mimeType: "model/stl", parents: [folderId] };
   const init = await fetchImpl("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,parents,webViewLink", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json; charset=UTF-8",
-      "X-Upload-Content-Type": "model/gltf-binary",
+      "X-Upload-Content-Type": "model/stl",
       "X-Upload-Content-Length": String(blob.size),
     },
     body: JSON.stringify(metadata),
@@ -69,7 +69,7 @@ export async function uploadGlbToDrive(blob, filename, token, { fetchImpl = fetc
   }
   const uploaded = await driveJson(await fetchImpl(location, {
     method: "PUT",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "model/gltf-binary" },
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "model/stl" },
     body: blob,
   }), "Không tải được mô hình lên Drive");
   if (!uploaded.id || !uploaded.parents?.includes(folderId)) {
