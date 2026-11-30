@@ -13,11 +13,18 @@
 4. Chạy **Cell 4** để thử một ảnh, nhiều góc, chế độ hàng loạt và tải GLB/STL/OBJ/PLY. Bước này chạy model thật nên có thể mất vài phút.
 
 ### Frontend trên máy bạn
+
+**Cách 1 (Khuyên dùng — có Thư viện lưu hiện vật 3D trên ổ cứng):**
 ```sh
-cd web_app/frontend
-python -m http.server 5500
+python web_app/local_app.py
 ```
-Mở `http://localhost:5500`, dán link `https://xxxx.trycloudflare.com` **do Cell 3 in ra** vào ô **Link API từ Cell 3** → **Kiểm tra** → chọn 1 hoặc nhiều ảnh → **Process**. Link trang notebook `colab.research.google.com/drive/...` không phải link API. Colab phải đang chạy để tạo mô hình mới; nút **Thử mẫu 3D** và **Mở GLB từ máy** dùng được mà không cần Colab.
+Server dùng thuần thư viện chuẩn Python (không cần `pip install`), mở `http://localhost:5500` và lưu các hiện vật bạn chọn vào `web_app/saved_artifacts/` để lần sau xem lại, chỉnh sửa tiếp kích thước hoặc góc ảnh mà không phải tạo lại từ đầu.
+
+**Cách 2 (Web tĩnh thuần, không lưu ổ cứng):**
+```sh
+python -m http.server 5500 -d web_app/frontend
+```
+Mở `http://localhost:5500`, dán link `https://xxxx.trycloudflare.com` **do Cell 3 in ra** vào ô **Link API từ Cell 3** → **Kiểm tra** → chọn 1 hoặc nhiều ảnh → **Process**. Link trang notebook `colab.research.google.com/drive/...` không phải link API. Colab phải đang chạy để tạo mô hình mới; nút **Thử mẫu 3D**, **Mở GLB từ máy**, chế độ **Khối 3D từ ảnh mặt phẳng (0đ GPU)** và **Thư viện đã lưu** (khi chạy `local_app.py`) đều dùng được mà không cần Colab.
 
 ### Chỉnh sửa trong Studio & Xử lý ảnh bảo tàng
 
