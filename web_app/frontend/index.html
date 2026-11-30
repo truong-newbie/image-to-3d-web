@@ -172,7 +172,7 @@
         </div>
 
         <button id="processBtn" class="btn btn-primary btn-full" type="button" disabled>
-          Process (Tạo mô hình 3D)
+          Thêm vào hàng đợi tạo 3D
         </button>
 
         <div id="progressBox" class="progress-box hidden">
@@ -180,9 +180,10 @@
           <span id="progressText">Đang chuẩn bị...</span>
         </div>
 
-        <div id="jobQueueBox" class="job-queue hidden" aria-live="polite">
+        <div id="jobQueueBox" class="job-queue" aria-live="polite">
           <div class="job-queue-heading">Hàng đợi tạo mô hình <span id="jobQueueCount"></span></div>
-          <p class="job-queue-hint">Bạn có thể thêm job khác hoặc tiếp tục chỉnh sửa. Bấm Mở khi job hoàn tất.</p>
+          <p class="job-queue-hint">Chọn ảnh rồi bấm “Thêm vào hàng đợi”. Sau đó chọn bộ ảnh tiếp theo và thêm tiếp. Bạn có thể dùng Studio trong lúc Colab xử lý.</p>
+          <p id="jobQueueEmpty" class="job-queue-empty">Chưa có job nào. Kết quả sẽ hiện ở đây khi bạn thêm ảnh.</p>
           <div id="jobQueueList" class="job-queue-list"></div>
         </div>
 

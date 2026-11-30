@@ -55,8 +55,8 @@ const multiAlgoBox = document.getElementById("multiAlgoBox");
 const processBtn = document.getElementById("processBtn");
 const progressBox = document.getElementById("progressBox");
 const progressText = document.getElementById("progressText");
-const jobQueueBox = document.getElementById("jobQueueBox");
 const jobQueueCount = document.getElementById("jobQueueCount");
+const jobQueueEmpty = document.getElementById("jobQueueEmpty");
 const jobQueueList = document.getElementById("jobQueueList");
 const errorBox = document.getElementById("errorBox");
 
@@ -182,7 +182,7 @@ function updateProcessBtnState() {
     return;
   }
   const api = getApiBase();
-  processBtn.textContent = "Process (Tạo mô hình 3D)";
+  processBtn.textContent = "Thêm vào hàng đợi tạo 3D";
   processBtn.disabled = isProcessing || selectedFiles.length === 0 || !api || isNotebookLink(api);
 }
 
@@ -362,14 +362,10 @@ function addFiles(fileList) {
     showError(`Chỉ hỗ trợ tối đa ${MAX_IMAGES} ảnh.`);
     return;
   }
-  activeLibraryId = null;
-  activeArtifactSource = null;
   selectedFiles.push(...incoming.slice(0, spaceLeft));
   if (incoming.length > spaceLeft) {
     showError(`Đã lấy ${spaceLeft} ảnh đầu tiên (giới hạn tối đa ${MAX_IMAGES} ảnh).`);
   }
-  renderLibraryGrid();
-  syncLibrarySaveBar();
   renderThumbnails();
 }
 
@@ -439,9 +435,10 @@ function renderBatchTabs() {
 }
 
 function renderJobQueue() {
-  jobQueueBox.classList.toggle("hidden", batchResults.length === 0);
+  jobQueueEmpty.classList.toggle("hidden", batchResults.length > 0);
   const waiting = batchResults.filter((item) => !["done", "error", "expired"].includes(item.status)).length;
-  jobQueueCount.textContent = `${waiting} đang chờ/chạy`;
+  const done = batchResults.filter((item) => item.status === "done").length;
+  jobQueueCount.textContent = `${waiting} đang chờ/chạy • ${done} xong`;
   jobQueueList.replaceChildren();
   batchResults.forEach((item, idx) => {
     const row = document.createElement("div");
@@ -454,12 +451,20 @@ function renderJobQueue() {
     info.append(name, step);
     row.appendChild(info);
     if (item.status === "done") {
+      const actions = document.createElement("div");
+      actions.className = "job-queue-actions";
+      const stl = document.createElement("button");
+      stl.type = "button";
+      stl.className = "btn btn-small btn-primary";
+      stl.textContent = "Tải STL gốc";
+      stl.addEventListener("click", () => downloadJobFormat(item, "stl"));
       const open = document.createElement("button");
       open.type = "button";
-      open.className = "btn btn-small btn-primary";
-      open.textContent = "Mở";
+      open.className = "btn btn-small btn-secondary";
+      open.textContent = "Mở 3D";
       open.addEventListener("click", () => selectResult(idx));
-      row.appendChild(open);
+      actions.append(stl, open);
+      row.appendChild(actions);
     } else if (item.status === "connection_lost") {
       const retry = document.createElement("button");
       retry.type = "button";
@@ -683,6 +688,9 @@ async function startProcess() {
       tasks = [{ api, label, files: preparedFiles, multiAlgo }];
     }
     jobQueue.enqueue(tasks);
+    selectedFiles = [];
+    activeInputIndex = 0;
+    renderThumbnails();
   } catch (err) {
     showError(err.message || "Không chuẩn bị được ảnh để đưa vào hàng đợi.");
   } finally {
@@ -692,9 +700,8 @@ async function startProcess() {
   }
 }
 
-function downloadFormat(fmt) {
-  const item = batchResults[activeResultIndex];
-  if (!item || !item.job_id) return;
+function downloadJobFormat(item, fmt) {
+  if (!item || item.status !== "done" || !item.job_id) return;
   const api = item.api || getApiBase();
   const url = `${api}/jobs/${item.job_id}/download/${fmt}`;
 
@@ -704,6 +711,10 @@ function downloadFormat(fmt) {
   document.body.appendChild(a);
   a.click();
   a.remove();
+}
+
+function downloadFormat(fmt) {
+  downloadJobFormat(batchResults[activeResultIndex], fmt);
 }
 
 // Event listeners
@@ -730,15 +741,11 @@ imageInput.addEventListener("change", (e) => {
   imageInput.value = "";
 });
 addMoreBtn.addEventListener("click", () => imageInput.click());
-  clearAllBtn.addEventListener("click", () => {
-    selectedFiles = [];
-    activeInputIndex = 0;
-    activeLibraryId = null;
-    activeArtifactSource = null;
-    renderLibraryGrid();
-    syncLibrarySaveBar();
-    renderThumbnails();
-  });
+clearAllBtn.addEventListener("click", () => {
+  selectedFiles = [];
+  activeInputIndex = 0;
+  renderThumbnails();
+});
 workflowInputs.forEach((input) => {
   input.addEventListener("change", () => syncEditorView());
 });

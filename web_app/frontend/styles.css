@@ -923,6 +923,7 @@ body {
 }
 
 .job-queue-hint { margin: 5px 0 10px; }
+.job-queue-empty { margin: 0; color: var(--muted); font-size: 0.8rem; }
 .job-queue-list { display: grid; gap: 8px; }
 
 .job-queue-item {
@@ -938,10 +939,17 @@ body {
 
 .job-queue-item strong,
 .job-queue-item span { display: block; }
-.job-queue-item strong { font-size: 0.85rem; }
+.job-queue-item > div:first-child { min-width: 0; }
+.job-queue-item strong { font-size: 0.85rem; overflow-wrap: anywhere; }
 .job-queue-item span { color: var(--muted); font-size: 0.76rem; margin-top: 3px; }
 .job-queue-item.error span { color: #b91c1c; }
 .job-queue-item .btn { flex: 0 0 auto; }
+.job-queue-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+
+@media (max-width: 560px) {
+  .job-queue-item { flex-direction: column; align-items: stretch; }
+  .job-queue-actions { justify-content: flex-start; }
+}
 
 .drive-export {
   margin: 12px 0;
