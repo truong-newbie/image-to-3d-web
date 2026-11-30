@@ -2,6 +2,9 @@ export const DRIVE_FOLDER_ID = "1-xk7EOsu9Najo4EmppgutwuS9OzPJ1pm";
 export const DRIVE_FOLDER_URL = `https://drive.google.com/drive/folders/${DRIVE_FOLDER_ID}`;
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
+const TOKEN_EXPIRY_MARGIN_MS = 60000;
+let cachedToken = null;
+let selectAccountNextTime = false;
 
 export function validGoogleClientId(value) {
   return /^[^\s]+\.apps\.googleusercontent\.com$/.test(value || "");
@@ -10,6 +13,9 @@ export function validGoogleClientId(value) {
 export function requestDriveToken(clientId) {
   if (!validGoogleClientId(clientId)) {
     throw new Error("Hãy nhập Google OAuth Client ID hợp lệ trong phần cấu hình Drive.");
+  }
+  if (cachedToken?.clientId === clientId && cachedToken.expiresAt > Date.now() + TOKEN_EXPIRY_MARGIN_MS) {
+    return Promise.resolve(cachedToken.value);
   }
   const oauth = globalThis.google?.accounts?.oauth2;
   if (!oauth) {
@@ -33,19 +39,32 @@ export function requestDriveToken(clientId) {
           finish(null, new Error(response.error_description || "Google không cấp quyền Drive."));
           return;
         }
+        cachedToken = {
+          clientId,
+          value: response.access_token,
+          expiresAt: Date.now() + Math.max(0, Number(response.expires_in) || 0) * 1000,
+        };
+        selectAccountNextTime = false;
         finish(response.access_token);
       },
       error_callback: (error) => finish(null, new Error(error.message || "Đã đóng cửa sổ đăng nhập Google.")),
     });
     // The popup must be opened directly from the user's button click.
-    client.requestAccessToken();
+    client.requestAccessToken({ prompt: selectAccountNextTime ? "select_account" : "" });
   });
+}
+
+export function clearDriveToken({ selectAccount = false } = {}) {
+  cachedToken = null;
+  selectAccountNextTime = selectAccount;
 }
 
 async function driveJson(response, fallback) {
   if (response.ok) return response.json();
   const body = await response.json().catch(() => ({}));
-  throw new Error(body.error?.message || `${fallback} (HTTP ${response.status}).`);
+  const error = new Error(body.error?.message || `${fallback} (HTTP ${response.status}).`);
+  error.status = response.status;
+  throw error;
 }
 
 export async function uploadStlToDrive(blob, filename, token, { fetchImpl = fetch, folderId = DRIVE_FOLDER_ID } = {}) {

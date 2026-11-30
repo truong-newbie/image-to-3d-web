@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JobQueue } from "../web_app/frontend/job_queue.mjs";
-import { DRIVE_FOLDER_ID, uploadStlToDrive } from "../web_app/frontend/drive_client.mjs";
+import { DRIVE_FOLDER_ID, clearDriveToken, requestDriveToken, uploadStlToDrive } from "../web_app/frontend/drive_client.mjs";
 
 const memoryStorage = () => {
   const values = new Map();
@@ -62,4 +62,29 @@ test("Drive upload sends STL to the selected folder and makes it readable by lin
   assert.equal(calls[0].options.headers["X-Upload-Content-Type"], "model/stl");
   assert.equal(calls[1].options.headers["Content-Type"], "model/stl");
   assert.deepEqual(JSON.parse(calls[2].options.body), { type: "anyone", role: "reader", allowFileDiscovery: false });
+});
+
+test("Drive export reuses a valid token and allows an explicit account change", async () => {
+  const previousGoogle = globalThis.google;
+  const prompts = [];
+  const clientId = "test.apps.googleusercontent.com";
+  try {
+    clearDriveToken();
+    globalThis.google = { accounts: { oauth2: { initTokenClient(config) {
+      return { requestAccessToken(options) {
+        prompts.push(options.prompt);
+        config.callback({ access_token: `token-${prompts.length}`, expires_in: 3600 });
+      } };
+    } } } };
+    assert.equal(await requestDriveToken(clientId), "token-1");
+    assert.equal(await requestDriveToken(clientId), "token-1");
+    assert.deepEqual(prompts, [""]);
+    clearDriveToken({ selectAccount: true });
+    assert.equal(await requestDriveToken(clientId), "token-2");
+    assert.deepEqual(prompts, ["", "select_account"]);
+    assert.equal(await requestDriveToken(clientId), "token-2");
+  } finally {
+    clearDriveToken();
+    globalThis.google = previousGoogle;
+  }
 });

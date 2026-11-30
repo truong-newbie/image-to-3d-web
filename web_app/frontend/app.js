@@ -4,7 +4,7 @@ import { buildFramedArtwork } from "./frame_builder.js";
 import { buildSolidFromCanvases } from "./solid_builder.js";
 import { SOLID_PRESETS } from "./solid_math.mjs";
 import { JobQueue } from "./job_queue.mjs";
-import { requestDriveToken, uploadStlToDrive, validGoogleClientId } from "./drive_client.mjs?v=stl-drive-1";
+import { clearDriveToken, requestDriveToken, uploadStlToDrive, validGoogleClientId } from "./drive_client.mjs?v=drive-auth-2";
 import {
   artifactFileUrl,
   deleteArtifact,
@@ -84,6 +84,7 @@ const exportStlBtn = document.getElementById("exportStlBtn");
 const exportDriveBtn = document.getElementById("exportDriveBtn");
 const driveConfigDetails = document.getElementById("driveConfigDetails");
 const driveClientIdInput = document.getElementById("driveClientIdInput");
+const switchDriveAccountBtn = document.getElementById("switchDriveAccountBtn");
 const driveExportStatus = document.getElementById("driveExportStatus");
 const driveLinkBox = document.getElementById("driveLinkBox");
 const driveFileLink = document.getElementById("driveFileLink");
@@ -816,6 +817,10 @@ driveClientIdInput.value = localStorage.getItem(DRIVE_CLIENT_KEY) || "";
 driveClientIdInput.addEventListener("change", () => {
   localStorage.setItem(DRIVE_CLIENT_KEY, driveClientIdInput.value.trim());
 });
+switchDriveAccountBtn.addEventListener("click", () => {
+  clearDriveToken({ selectAccount: true });
+  showDriveStatus("Lần xuất tiếp theo, Google sẽ cho bạn chọn tài khoản.");
+});
 
 function showDriveStatus(message, isError = false) {
   driveExportStatus.textContent = message;
@@ -853,8 +858,13 @@ exportDriveBtn.addEventListener("click", async () => {
     driveFileLink.textContent = "Mở file trên Google Drive";
     copyDriveLinkBtn.disabled = false;
     driveLinkBox.classList.remove("hidden");
-    showDriveStatus(`Đã tải ${result.name} lên thư mục 3D_file và bật quyền xem bằng link.`);
+    showDriveStatus("Đã tải STL lên thư mục 3D_file và bật quyền xem bằng link.");
   } catch (error) {
+    if (error.status === 401) {
+      clearDriveToken();
+      showDriveStatus("Phiên Google đã hết hạn. Bấm xuất lần nữa để đăng nhập lại.", true);
+      return;
+    }
     if (error.fileUrl) {
       driveFileLink.href = error.fileUrl;
       driveFileLink.textContent = "Mở file để chỉnh quyền chia sẻ";

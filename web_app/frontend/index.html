@@ -13,7 +13,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=drive-auth-2" />
 </head>
 <body>
   <div class="container">
@@ -289,6 +289,7 @@
               <label for="driveClientIdInput">Google OAuth Client ID</label>
               <input id="driveClientIdInput" type="text" autocomplete="off" spellcheck="false" placeholder="...apps.googleusercontent.com" />
               <small>ID này được lưu trong trình duyệt của bạn. Cần bật Drive API và cho phép origin của web trong Google Cloud.</small>
+              <button id="switchDriveAccountBtn" class="btn btn-small btn-ghost" type="button">Đổi tài khoản Google</button>
             </details>
             <div id="driveExportStatus" class="drive-export-status hidden" role="status"></div>
             <div id="driveLinkBox" class="drive-link hidden">
@@ -340,6 +341,6 @@
   </div>
 
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="./app.js?v=stl-drive-1"></script>
+  <script type="module" src="./app.js?v=drive-auth-2"></script>
 </body>
 </html>

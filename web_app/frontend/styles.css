@@ -116,19 +116,20 @@ body {
 
 .grid {
   display: grid;
-  grid-template-columns: 1fr 1.2fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
   gap: 18px;
   align-items: start;
 }
 
 @media (max-width: 860px) {
   .grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 .panel {
   padding: 18px;
+  min-width: 0;
 }
 
 .panel-header-row {
@@ -957,6 +958,7 @@ body {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: #f8fafc;
+  min-width: 0;
 }
 
 .drive-export > .btn { width: 100%; }
@@ -966,7 +968,7 @@ body {
 .drive-export label { display: block; margin: 8px 0 4px; font-size: 0.8rem; }
 .drive-export input { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
 .drive-export small { display: block; margin-top: 5px; }
-.drive-export-status { margin-top: 9px; font-size: 0.82rem; }
+.drive-export-status { margin-top: 9px; font-size: 0.82rem; overflow-wrap: anywhere; }
 .drive-export-status.error { color: #b91c1c; }
-.drive-link { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
-.drive-link a { overflow-wrap: anywhere; font-size: 0.82rem; }
+.drive-link { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 9px; min-width: 0; }
+.drive-link a { min-width: 0; overflow-wrap: anywhere; font-size: 0.82rem; }
