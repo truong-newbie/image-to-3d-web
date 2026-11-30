@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { JobQueue } from "../web_app/frontend/job_queue.mjs";
+import { DRIVE_FOLDER_ID, uploadGlbToDrive } from "../web_app/frontend/drive_client.mjs";
+
+const memoryStorage = () => {
+  const values = new Map();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+};
+
+async function until(predicate) {
+  for (let i = 0; i < 50; i += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("Timed out waiting for background jobs");
+}
+
+test("queue submits multiple jobs without waiting for each result and restores them", async () => {
+  const storage = memoryStorage();
+  let nextId = 0;
+  const calls = [];
+  const fetchImpl = async (url, options = {}) => {
+    calls.push({ url, method: options.method || "GET" });
+    if (options.method === "POST") return Response.json({ job_id: `job-${++nextId}` });
+    return Response.json({ status: "done", step: "Done", vertices: 12, faces: 8 });
+  };
+  const queue = new JobQueue({ storage, fetchImpl, pollIntervalMs: 0 });
+  queue.start();
+  queue.enqueue([
+    { api: "https://api.example", label: "One", files: [new Blob(["one"])] },
+    { api: "https://api.example", label: "Two", files: [new Blob(["two"])] },
+  ]);
+  await until(() => queue.items.every((item) => item.status === "done"));
+  assert.equal(calls.filter((call) => call.method === "POST").length, 2);
+  assert.deepEqual(queue.items.map((item) => item.job_id), ["job-1", "job-2"]);
+
+  const restored = new JobQueue({ storage, fetchImpl, pollIntervalMs: 0 });
+  restored.start();
+  assert.deepEqual(restored.items.map((item) => item.status), ["done", "done"]);
+});
+
+test("Drive upload uses the selected folder and makes the GLB readable by link", async () => {
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, options });
+    if (url.includes("uploadType=resumable")) {
+      return new Response(null, { status: 200, headers: { Location: "https://www.googleapis.com/upload/drive/v3/files?upload_id=one" } });
+    }
+    if (options.method === "PUT") {
+      return Response.json({ id: "file-1", name: "model.glb", parents: [DRIVE_FOLDER_ID], webViewLink: "https://drive.google.com/file/d/file-1/view" });
+    }
+    return Response.json({ id: "permission-1" });
+  };
+  const result = await uploadGlbToDrive(new Blob(["glb"]), "model", "test-token", { fetchImpl });
+  assert.equal(result.url, "https://drive.google.com/file/d/file-1/view");
+  assert.deepEqual(JSON.parse(calls[0].options.body).parents, [DRIVE_FOLDER_ID]);
+  assert.deepEqual(JSON.parse(calls[2].options.body), { type: "anyone", role: "reader", allowFileDiscovery: false });
+});

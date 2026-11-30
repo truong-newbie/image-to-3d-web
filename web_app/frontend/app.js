@@ -3,6 +3,8 @@ import { ImageRegionEditor } from "./image_editor.js";
 import { buildFramedArtwork } from "./frame_builder.js";
 import { buildSolidFromCanvases } from "./solid_builder.js";
 import { SOLID_PRESETS } from "./solid_math.mjs";
+import { JobQueue } from "./job_queue.mjs";
+import { requestDriveToken, uploadGlbToDrive, validGoogleClientId } from "./drive_client.mjs";
 import {
   artifactFileUrl,
   deleteArtifact,
@@ -12,6 +14,7 @@ import {
 } from "./library_client.js";
 
 const STORAGE_KEY = "trellis_api_url";
+const DRIVE_CLIENT_KEY = "trellis_drive_client_id";
 const MAX_IMAGES = 12;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -52,6 +55,9 @@ const multiAlgoBox = document.getElementById("multiAlgoBox");
 const processBtn = document.getElementById("processBtn");
 const progressBox = document.getElementById("progressBox");
 const progressText = document.getElementById("progressText");
+const jobQueueBox = document.getElementById("jobQueueBox");
+const jobQueueCount = document.getElementById("jobQueueCount");
+const jobQueueList = document.getElementById("jobQueueList");
 const errorBox = document.getElementById("errorBox");
 
 const batchTabs = document.getElementById("batchTabs");
@@ -75,6 +81,13 @@ const dimensionInputs = [widthMmInput, heightMmInput, depthMmInput];
 const lockRatioInput = document.getElementById("lockRatioInput");
 const exportGlbBtn = document.getElementById("exportGlbBtn");
 const exportStlBtn = document.getElementById("exportStlBtn");
+const exportDriveBtn = document.getElementById("exportDriveBtn");
+const driveConfigDetails = document.getElementById("driveConfigDetails");
+const driveClientIdInput = document.getElementById("driveClientIdInput");
+const driveExportStatus = document.getElementById("driveExportStatus");
+const driveLinkBox = document.getElementById("driveLinkBox");
+const driveFileLink = document.getElementById("driveFileLink");
+const copyDriveLinkBtn = document.getElementById("copyDriveLinkBtn");
 const originalDownloads = document.getElementById("originalDownloads");
 const downloadBtns = document.querySelectorAll(".btn-download");
 const librarySaveBar = document.getElementById("librarySaveBar");
@@ -107,6 +120,11 @@ let activeArtifactSource = null;
 let isSavingArtifact = false;
 const studio = new Studio(studioCanvas, updateStudioPanel);
 const regionEditor = new ImageRegionEditor(regionCanvas, updateEditorLabels);
+const jobQueue = new JobQueue({ onChange(items) {
+  batchResults = items;
+  renderBatchTabs();
+  renderJobQueue();
+} });
 
 function getApiBase() {
   return apiUrlInput.value.trim().replace(/\/+$/, "");
@@ -400,7 +418,9 @@ function updateStudioPanel() {
 }
 
 function renderBatchTabs() {
-  if (batchResults.length <= 1) {
+  const completed = batchResults.map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => item.status === "done");
+  if (completed.length <= 1) {
     batchTabs.classList.add("hidden");
     batchTabs.innerHTML = "";
     return;
@@ -408,15 +428,47 @@ function renderBatchTabs() {
   batchTabs.classList.remove("hidden");
   batchTabs.innerHTML = "";
 
-  batchResults.forEach((item, idx) => {
+  completed.forEach(({ item, idx }) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "batch-tab" + (idx === activeResultIndex ? " active" : "") + (item.status === "error" ? " error" : "");
-    const icon = item.status === "done" ? "✅" : item.status === "error" ? "❌" : "⏳";
-    btn.textContent = `${icon} ${item.label}`;
-    btn.disabled = item.status !== "done";
+    btn.className = "batch-tab" + (idx === activeResultIndex ? " active" : "");
+    btn.textContent = `✅ ${item.label}`;
     btn.addEventListener("click", () => selectResult(idx));
     batchTabs.appendChild(btn);
+  });
+}
+
+function renderJobQueue() {
+  jobQueueBox.classList.toggle("hidden", batchResults.length === 0);
+  const waiting = batchResults.filter((item) => !["done", "error", "expired"].includes(item.status)).length;
+  jobQueueCount.textContent = `${waiting} đang chờ/chạy`;
+  jobQueueList.replaceChildren();
+  batchResults.forEach((item, idx) => {
+    const row = document.createElement("div");
+    row.className = "job-queue-item" + (["error", "expired", "connection_lost"].includes(item.status) ? " error" : "");
+    const info = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = `${item.status === "done" ? "✅" : item.status === "error" ? "❌" : "⏳"} ${item.label}`;
+    const step = document.createElement("span");
+    step.textContent = item.status === "done" ? "Hoàn tất. Bấm Mở để xem và chỉnh sửa." : item.step;
+    info.append(name, step);
+    row.appendChild(info);
+    if (item.status === "done") {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "btn btn-small btn-primary";
+      open.textContent = "Mở";
+      open.addEventListener("click", () => selectResult(idx));
+      row.appendChild(open);
+    } else if (item.status === "connection_lost") {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "btn btn-small btn-secondary";
+      retry.textContent = "Kiểm tra lại";
+      retry.addEventListener("click", () => jobQueue.retry(item));
+      row.appendChild(retry);
+    }
+    jobQueueList.appendChild(row);
   });
 }
 
@@ -447,7 +499,7 @@ async function selectResult(idx) {
     viewerEmpty.classList.add("hidden");
     resultSection.classList.remove("hidden");
     originalDownloads.classList.remove("hidden");
-    meshStats.textContent = `${item.label} • ${item.vertices.toLocaleString()} đỉnh • ${item.faces.toLocaleString()} mặt`;
+    meshStats.textContent = `${item.label} • ${Number(item.vertices || 0).toLocaleString()} đỉnh • ${Number(item.faces || 0).toLocaleString()} mặt`;
     renderLibraryGrid();
     syncLibrarySaveBar();
     updateStudioPanel();
@@ -509,56 +561,6 @@ function openSample() {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function submitAndPollJob(api, filesToSend, label, resultIdx, multiAlgo = "stochastic") {
-  const fd = new FormData();
-  filesToSend.forEach((f) => fd.append("files", f));
-  if (filesToSend.length > 1 && multiAlgo) {
-    fd.append("multi_algo", multiAlgo);
-  }
-
-  const createRes = await fetch(`${api}/jobs`, { method: "POST", body: fd });
-  if (!createRes.ok) {
-    const errData = await createRes.json().catch(() => ({}));
-    throw new Error(errData.detail || `Lỗi tạo job (HTTP ${createRes.status})`);
-  }
-
-  const { job_id } = await createRes.json();
-  batchResults[resultIdx].job_id = job_id;
-  batchResults[resultIdx].api = api;
-
-  while (true) {
-    await sleep(1500);
-    const pollRes = await fetch(`${api}/jobs/${job_id}`);
-    if (!pollRes.ok) throw new Error(`Lỗi kiểm tra tiến độ (HTTP ${pollRes.status})`);
-    const job = await pollRes.json();
-
-    batchResults[resultIdx].status = job.status;
-    batchResults[resultIdx].step = job.step;
-    progressText.textContent =
-      batchResults.length > 1
-        ? `[${label}] ${job.step || "Đang xử lý..."}`
-        : job.step || "Đang xử lý...";
-
-    if (job.status === "done") {
-      batchResults[resultIdx].extents_xyz = job.extents_xyz;
-      batchResults[resultIdx].vertices = job.vertices;
-      batchResults[resultIdx].faces = job.faces;
-      if (activeResultIndex === -1) {
-        selectResult(resultIdx);
-      } else {
-        renderBatchTabs();
-      }
-      return;
-    }
-
-    if (job.status === "error") {
-      batchResults[resultIdx].error = job.error || "Xử lý thất bại";
-      renderBatchTabs();
-      throw new Error(batchResults[resultIdx].error);
-    }
-  }
 }
 
 async function createOfflineSolidModel() {
@@ -654,59 +656,35 @@ async function startProcess() {
   isProcessing = true;
   updateProcessBtnState();
 
-  const mode = selectedFiles.length === 1 ? "single" : getSelectedMode();
-  selectionToken += 1;
-  activeLibraryId = null;
-  activeArtifactSource = null;
-  renderLibraryGrid();
-  syncLibrarySaveBar();
-  studio.clear();
-  batchResults = [];
-  activeResultIndex = -1;
-  resultSection.classList.add("hidden");
-  viewerEmpty.textContent = "Mô hình 3D sẽ hiển thị tại đây sau khi xử lý xong";
-  viewerEmpty.classList.remove("hidden");
-
+  const sourceFiles = selectedFiles.slice();
+  const mode = sourceFiles.length === 1 ? "single" : getSelectedMode();
+  const multiAlgo = getMultiAlgo();
   progressBox.classList.remove("hidden");
   progressText.textContent = "Đang chuẩn bị ảnh tải lên Colab...";
 
   try {
     const preparedFiles = await Promise.all(
-      selectedFiles.map((file) => regionEditor.exportCroppedFile(file))
+      sourceFiles.map((file) => regionEditor.exportCroppedFile(file))
     );
     const oversized = preparedFiles.find((f) => f.size > MAX_FILE_BYTES);
     if (oversized) {
       throw new Error(`Ảnh sau khi cắt (${oversized.name}) vượt quá 10 MB.`);
     }
 
+    let tasks;
     if (mode === "batch") {
-      batchResults = preparedFiles.map((f, i) => ({
-        label: `Ảnh ${i + 1}`,
-        job_id: null,
-        status: "queued",
-        step: "Đang chờ...",
+      tasks = preparedFiles.map((file, i) => ({
+        api,
+        label: `${file.name || `Ảnh ${i + 1}`} (${i + 1}/${preparedFiles.length})`,
+        files: [file],
       }));
-      renderBatchTabs();
-
-      const errors = [];
-      for (let i = 0; i < preparedFiles.length; i++) {
-        try {
-          await submitAndPollJob(api, [preparedFiles[i]], `Ảnh ${i + 1}`, i);
-        } catch (err) {
-          errors.push(`Ảnh ${i + 1}: ${err.message}`);
-        }
-      }
-      if (errors.length > 0) {
-        showError(errors.join(" | "));
-      }
     } else {
       const label = preparedFiles.length > 1 ? `Gộp ${preparedFiles.length} ảnh` : preparedFiles[0].name;
-      batchResults = [{ label, job_id: null, status: "queued", step: "Đang chờ..." }];
-      renderBatchTabs();
-      await submitAndPollJob(api, preparedFiles, label, 0, getMultiAlgo());
+      tasks = [{ api, label, files: preparedFiles, multiAlgo }];
     }
+    jobQueue.enqueue(tasks);
   } catch (err) {
-    showError(err.message || "Có lỗi xảy ra khi xử lý.");
+    showError(err.message || "Không chuẩn bị được ảnh để đưa vào hàng đợi.");
   } finally {
     isProcessing = false;
     progressBox.classList.add("hidden");
@@ -826,6 +804,74 @@ exportStlBtn.addEventListener("click", () => {
     showError(`Không xuất được STL: ${error.message}`);
   }
 });
+
+driveClientIdInput.value = localStorage.getItem(DRIVE_CLIENT_KEY) || "";
+driveClientIdInput.addEventListener("change", () => {
+  localStorage.setItem(DRIVE_CLIENT_KEY, driveClientIdInput.value.trim());
+});
+
+function showDriveStatus(message, isError = false) {
+  driveExportStatus.textContent = message;
+  driveExportStatus.classList.toggle("hidden", !message);
+  driveExportStatus.classList.toggle("error", isError);
+}
+
+exportDriveBtn.addEventListener("click", async () => {
+  if (!studio.hasModel()) return;
+  const clientId = driveClientIdInput.value.trim();
+  if (!validGoogleClientId(clientId)) {
+    driveConfigDetails.open = true;
+    driveClientIdInput.focus();
+    showDriveStatus("Nhập Google OAuth Client ID rồi bấm xuất lần nữa.", true);
+    return;
+  }
+  localStorage.setItem(DRIVE_CLIENT_KEY, clientId);
+  let tokenPromise;
+  try {
+    tokenPromise = requestDriveToken(clientId);
+  } catch (error) {
+    showDriveStatus(error.message, true);
+    return;
+  }
+  exportDriveBtn.disabled = true;
+  driveLinkBox.classList.add("hidden");
+  copyDriveLinkBtn.disabled = true;
+  showDriveStatus("Đang đăng nhập Google...");
+  try {
+    const token = await tokenPromise;
+    showDriveStatus("Đang xuất GLB và tải lên Drive...");
+    const blob = await studio.toGlbBlob();
+    const result = await uploadGlbToDrive(blob, studio.name, token);
+    driveFileLink.href = result.url;
+    driveFileLink.textContent = "Mở file trên Google Drive";
+    copyDriveLinkBtn.disabled = false;
+    driveLinkBox.classList.remove("hidden");
+    showDriveStatus(`Đã tải ${result.name} lên thư mục 3D_file và bật quyền xem bằng link.`);
+  } catch (error) {
+    if (error.fileUrl) {
+      driveFileLink.href = error.fileUrl;
+      driveFileLink.textContent = "Mở file để chỉnh quyền chia sẻ";
+      driveLinkBox.classList.remove("hidden");
+      showDriveStatus(`File đã lên Drive nhưng chưa bật được quyền công khai: ${error.message}`, true);
+    } else {
+      showDriveStatus(error.message || "Không xuất được lên Google Drive.", true);
+    }
+  } finally {
+    exportDriveBtn.disabled = false;
+  }
+});
+
+copyDriveLinkBtn.addEventListener("click", async () => {
+  const link = driveFileLink.href;
+  try {
+    await navigator.clipboard.writeText(link);
+    copyDriveLinkBtn.textContent = "Đã copy";
+    setTimeout(() => { copyDriveLinkBtn.textContent = "Copy link"; }, 1500);
+  } catch {
+    window.prompt("Copy link Google Drive:", link);
+  }
+});
+
 autoRotateToggle.addEventListener("change", (event) => {
   studio.setAutoRotate(event.target.checked);
 });
@@ -1232,4 +1278,5 @@ saveArtifactForm.addEventListener("submit", (e) => {
 updateSavedBtn.addEventListener("click", () => persistArtifact({ updateExisting: true }));
 refreshLibraryBtn.addEventListener("click", () => refreshLibrary());
 
+jobQueue.start();
 refreshLibrary();

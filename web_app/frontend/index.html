@@ -180,6 +180,12 @@
           <span id="progressText">Đang chuẩn bị...</span>
         </div>
 
+        <div id="jobQueueBox" class="job-queue hidden" aria-live="polite">
+          <div class="job-queue-heading">Hàng đợi tạo mô hình <span id="jobQueueCount"></span></div>
+          <p class="job-queue-hint">Bạn có thể thêm job khác hoặc tiếp tục chỉnh sửa. Bấm Mở khi job hoàn tất.</p>
+          <div id="jobQueueList" class="job-queue-list"></div>
+        </div>
+
         <div id="errorBox" class="error-box hidden"></div>
       </section>
 
@@ -274,6 +280,22 @@
             <button id="exportStlBtn" class="btn btn-secondary" type="button">Xuất STL đã sửa (mm)</button>
           </div>
 
+          <div class="drive-export">
+            <button id="exportDriveBtn" class="btn btn-secondary" type="button">Xuất GLB lên Google Drive và lấy link</button>
+            <p>Thư mục đích: <a href="https://drive.google.com/drive/folders/1-xk7EOsu9Najo4EmppgutwuS9OzPJ1pm" target="_blank" rel="noopener noreferrer">3D_file</a>. Bất kỳ ai có link đều có thể xem và tải file.</p>
+            <details id="driveConfigDetails">
+              <summary>Cấu hình Google Drive</summary>
+              <label for="driveClientIdInput">Google OAuth Client ID</label>
+              <input id="driveClientIdInput" type="text" autocomplete="off" spellcheck="false" placeholder="...apps.googleusercontent.com" />
+              <small>ID này được lưu trong trình duyệt của bạn. Cần bật Drive API và cho phép origin của web trong Google Cloud.</small>
+            </details>
+            <div id="driveExportStatus" class="drive-export-status hidden" role="status"></div>
+            <div id="driveLinkBox" class="drive-link hidden">
+              <a id="driveFileLink" href="#" target="_blank" rel="noopener noreferrer">Mở file trên Google Drive</a>
+              <button id="copyDriveLinkBtn" class="btn btn-small btn-secondary" type="button">Copy link</button>
+            </div>
+          </div>
+
           <div id="originalDownloads" class="original-downloads">
             <div class="original-heading">Tải file gốc từ Colab</div>
             <div class="download-grid">
@@ -316,6 +338,7 @@
     </section>
   </div>
 
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

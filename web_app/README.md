@@ -20,6 +20,12 @@ python web_app/local_app.py
 ```
 Server dùng thuần thư viện chuẩn Python (không cần `pip install`), mở `http://localhost:5500` và lưu các hiện vật bạn chọn vào `web_app/saved_artifacts/` để lần sau xem lại, chỉnh sửa tiếp kích thước hoặc góc ảnh mà không phải tạo lại từ đầu.
 
+### Hàng đợi và xuất Google Drive
+
+- Với TRELLIS, bấm **Process** để đưa job vào hàng đợi. Web không khóa Studio trong lúc Colab xử lý; có thể chọn thêm ảnh và gửi job khác. Khi hoàn tất, bấm **Mở** trong hàng đợi. Job đã gửi được nhớ khi tải lại trang, nhưng ảnh còn chờ gửi trong tab sẽ mất nếu đóng/tải lại trang. Colab vẫn xử lý tuần tự và tự xóa kết quả sau khoảng 1 giờ.
+- Nút **Xuất GLB lên Google Drive và lấy link** tải mô hình đang mở (gồm các chỉnh sửa) vào thư mục [3D_file](https://drive.google.com/drive/folders/1-xk7EOsu9Najo4EmppgutwuS9OzPJ1pm), bật quyền **bất kỳ ai có link đều xem/tải được**, rồi hiện link file để copy.
+- Để bật nút Drive: trong [Google Cloud Console](https://console.cloud.google.com/apis/credentials), tạo hoặc chọn project, bật **Google Drive API**, cấu hình OAuth consent screen (thêm tài khoản của bạn vào **Test users** nếu app ở chế độ Testing), tạo OAuth Client ID loại **Web application** và thêm `http://localhost:5500` vào **Authorized JavaScript origins**. Mở web bằng đúng địa chỉ `http://localhost:5500`, điền Client ID dạng `...apps.googleusercontent.com` ở **Cấu hình Google Drive**, rồi bấm nút xuất và đăng nhập Google. Client ID là cấu hình công khai, được lưu trong trình duyệt; web không lưu access token trên máy chủ. Tài khoản đăng nhập cần có quyền thêm file vào thư mục đích.
+
 **Cách 2 (Web tĩnh thuần, không lưu ổ cứng):**
 ```sh
 python -m http.server 5500 -d web_app/frontend
