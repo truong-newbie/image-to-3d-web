@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Headless setup for Blender 4.2 LTS + MPFB2 (CC0 human/faceunits) + VRM Add-on on Ubuntu/Colab GPU.
+# Headless setup for Blender 4.2 LTS + MPFB2 (CC0) + VRM Add-on on Ubuntu/Colab GPU.
 set -euo pipefail
 
 INSTALL_ROOT="${CHARACTER_PIPELINE_ROOT:-/content/blender_tools}"
@@ -23,28 +23,62 @@ fi
 
 ln -sf "$BLENDER_DIR/blender" /usr/local/bin/blender
 
-resolve_latest_zip() {
-  local repo="$1"
-  python3 - "$repo" <<'PY'
+resolve_addon_zip() {
+  local ext_id="$1"
+  local gh_repo="$2"
+  python3 - "$ext_id" "$gh_repo" <<'PY'
 import json, sys, urllib.request
-repo = sys.argv[1]
-url = f"https://api.github.com/repos/{repo}/releases/latest"
-req = urllib.request.Request(url, headers={"User-Agent": "trellis-char-pipeline"})
-with urllib.request.urlopen(req, timeout=20) as resp:
-    data = json.load(resp)
-for asset in data.get("assets", []):
-    name = asset.get("name", "").lower()
-    if name.endswith(".zip") and "source" not in name:
-        print(asset["browser_download_url"])
-        sys.exit(0)
+
+ext_id, gh_repo = sys.argv[1], sys.argv[2]
+
+# 1. Prefer official Blender 4.2+ Extensions Platform API (no GitHub API rate limit, exact Extension format)
+try:
+    req = urllib.request.Request(
+        "https://extensions.blender.org/api/v1/extensions/",
+        headers={"User-Agent": "trellis-char-pipeline"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        catalog = json.load(resp)
+    for item in catalog.get("data", []):
+        if str(item.get("id", "")).lower() == ext_id.lower() and item.get("archive_url"):
+            print(item["archive_url"])
+            sys.exit(0)
+except Exception as exc:
+    print(f"Extensions API lookup note ({ext_id}): {exc}", file=sys.stderr)
+
+# 2. Fallback: scan GitHub releases (handles repos whose newest tag omits binary zip assets)
+try:
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{gh_repo}/releases",
+        headers={"User-Agent": "trellis-char-pipeline"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        releases = json.load(resp)
+    for rel in releases:
+        assets = rel.get("assets", [])
+        # Prefer Extension zip for Blender 4.2+ if available
+        sorted_assets = sorted(
+            assets,
+            key=lambda a: ("extension" not in a.get("name", "").lower(), a.get("name", "")),
+        )
+        for asset in sorted_assets:
+            name = asset.get("name", "").lower()
+            if name.endswith(".zip") and "source" not in name:
+                print(asset["browser_download_url"])
+                sys.exit(0)
+except Exception as exc:
+    print(f"GitHub fallback lookup note ({gh_repo}): {exc}", file=sys.stderr)
+
 sys.exit(1)
 PY
 }
 
 echo "[2/4] Downloading VRM-Addon-for-Blender and MPFB2..."
-VRM_ZIP_URL="${VRM_ZIP_URL:-$(resolve_latest_zip saturday06/VRM-Addon-for-Blender)}"
-MPFB_ZIP_URL="${MPFB_ZIP_URL:-$(resolve_latest_zip makehumancommunity/mpfb2)}"
+VRM_ZIP_URL="${VRM_ZIP_URL:-$(resolve_addon_zip vrm saturday06/VRM-Addon-for-Blender)}"
+MPFB_ZIP_URL="${MPFB_ZIP_URL:-$(resolve_addon_zip mpfb makehumancommunity/mpfb2)}"
 
+echo "  VRM_ZIP_URL=$VRM_ZIP_URL"
+echo "  MPFB_ZIP_URL=$MPFB_ZIP_URL"
 wget -q "$VRM_ZIP_URL" -O /tmp/char_addons/vrm_addon.zip
 wget -q "$MPFB_ZIP_URL" -O /tmp/char_addons/mpfb2.zip
 
@@ -74,7 +108,10 @@ mpfb_modules = []
 for mod_name in discovered:
     low = mod_name.lower()
     if 'vrm' in low or 'mpfb' in low:
-        bpy.ops.preferences.addon_enable(module=mod_name)
+        try:
+            bpy.ops.preferences.addon_enable(module=mod_name)
+        except Exception:
+            addon_utils.enable(mod_name, default_set=True, persistent=True)
         print('Enabled module:', mod_name)
         if 'vrm' in low:
             vrm_ok = True
@@ -83,7 +120,6 @@ for mod_name in discovered:
 
 bpy.ops.wm.save_userpref()
 
-# Verify both addons actually import cleanly before finishing setup
 mpfb_import_ok = False
 for pkg in ['mpfb'] + mpfb_modules:
     try:
