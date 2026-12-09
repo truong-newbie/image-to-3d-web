@@ -162,6 +162,9 @@ def _transfer_weights_and_bind(source_body: Any, armature: Any, mesh_obj: Any) -
     dt_mod.use_vert_data = True
     dt_mod.data_types_verts = {"VGROUP_WEIGHTS"}
     dt_mod.vert_mapping = "POLYINTERP_NEAREST"
+    dt_mod.layers_vgroup_select_src = "ALL"
+    dt_mod.layers_vgroup_select_dst = "NAME"
+    dt_mod.use_object_transform = True
 
     bpy.ops.object.select_all(action="DESELECT")
     mesh_obj.select_set(True)

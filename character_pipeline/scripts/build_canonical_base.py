@@ -139,14 +139,15 @@ def build_canonical_base(out_path: Path, gender: float = 0.5) -> None:
 
     basemesh = HumanService.create_human(
         macro_detail_dict=macro,
-        scale=1.0,
+        scale=0.1,
         feet_on_ground=True,
     )
     if not basemesh:
         raise RuntimeError("MPFB2 không tạo được basemesh.")
     basemesh.name = "CanonicalBody"
+    print(f"[base] CanonicalBody dimensions (m): {tuple(round(v, 3) for v in basemesh.dimensions)}")
 
-    rig_obj = HumanService.add_builtin_rig(basemesh, "default")
+    rig_obj = HumanService.add_builtin_rig(basemesh, "default", import_weights=True)
     if rig_obj is None:
         rig_obj = basemesh.parent
     if rig_obj is None:
