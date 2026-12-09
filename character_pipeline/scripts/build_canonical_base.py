@@ -133,17 +133,24 @@ def build_canonical_base(out_path: Path, gender: float = 0.5) -> None:
     _clear_scene()
     HumanService, TargetService = _find_mpfb_module()
 
-    basemesh = HumanService.create_human(scale=1.0, feet_on_ground=True)
+    macro = TargetService.get_default_macro_info_dict()
+    macro["gender"] = float(gender)
+    macro["age"] = 0.5
+
+    basemesh = HumanService.create_human(
+        macro_detail_dict=macro,
+        scale=1.0,
+        feet_on_ground=True,
+    )
     if not basemesh:
         raise RuntimeError("MPFB2 không tạo được basemesh.")
     basemesh.name = "CanonicalBody"
 
-    macro = TargetService.get_default_macro_info_dict()
-    macro["gender"] = float(gender)
-    macro["age"] = 0.5
-    HumanService.apply_macro_details(basemesh, macro)
-
     rig_obj = HumanService.add_builtin_rig(basemesh, "default")
+    if rig_obj is None:
+        rig_obj = basemesh.parent
+    if rig_obj is None:
+        raise RuntimeError("MPFB2 không tạo được skeleton rig mặc định.")
     rig_obj.name = "CanonicalArmature"
 
     _ensure_required_shapekeys(basemesh)
