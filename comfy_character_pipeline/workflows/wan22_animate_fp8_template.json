@@ -48,13 +48,23 @@
       "resolution": 720
     }
   },
+  "16": {
+    "class_type": "WanVideoBlockSwap",
+    "inputs": {
+      "blocks_to_swap": 20,
+      "offload_img_emb": true,
+      "offload_txt_emb": true,
+      "use_non_blocking": false
+    }
+  },
   "4": {
     "class_type": "WanVideoModelLoader",
     "inputs": {
       "model": "Wan2_2-Animate-14B_fp8_e4m3fn_scaled_KJ.safetensors",
       "base_precision": "bf16",
       "quantization": "fp8_e4m3fn",
-      "load_device": "offload_device"
+      "load_device": "offload_device",
+      "block_swap_args": ["16", 0]
     }
   },
   "5": {
