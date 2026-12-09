@@ -16,31 +16,19 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from character_pipeline.blender_utils import (  # noqa: E402
+    clear_scene_preserving_addons,
+    import_mpfb_services,
+)
 from character_pipeline.schema import VRM_EXPRESSION_KEYS  # noqa: E402
 
 
 def _clear_scene() -> None:
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    clear_scene_preserving_addons()
 
 
 def _find_mpfb_module():
-    candidates = ["mpfb"]
-    for mod_name in list(bpy.context.preferences.addons.keys()):
-        if "mpfb" in mod_name.lower() and mod_name not in candidates:
-            candidates.append(mod_name)
-
-    for pkg in candidates:
-        try:
-            hs_mod = importlib.import_module(f"{pkg}.services.humanservice")
-            ts_mod = importlib.import_module(f"{pkg}.services.targetservice")
-            return hs_mod.HumanService, ts_mod.TargetService
-        except ImportError:
-            continue
-
-    raise RuntimeError(
-        "Không tìm thấy addon MPFB2 (hoặc bl_ext.*.mpfb) trong Blender. "
-        "Hãy chạy setup_blender_colab.sh trước."
-    )
+    return import_mpfb_services()
 
 
 def _ensure_required_shapekeys(mesh_obj) -> None:

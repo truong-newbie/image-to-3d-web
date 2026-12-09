@@ -50,28 +50,52 @@ wget -q "$MPFB_ZIP_URL" -O /tmp/char_addons/mpfb2.zip
 
 echo "[3/4] Installing and enabling Blender addons headlessly..."
 "$BLENDER_DIR/blender" -b --python-expr "
-import addon_utils, bpy, sys
+import addon_utils, bpy, importlib, sys, zipfile
+
 for path in ['/tmp/char_addons/vrm_addon.zip', '/tmp/char_addons/mpfb2.zip']:
-    bpy.ops.preferences.addon_install(filepath=path, overwrite=True)
+    with zipfile.ZipFile(path, 'r') as zf:
+        has_manifest = any(name.endswith('blender_manifest.toml') for name in zf.namelist())
+    if has_manifest and hasattr(bpy.ops, 'extensions'):
+        print('Installing as Blender 4.2 extension:', path)
+        bpy.ops.extensions.package_install_files(
+            filepath=path,
+            repo='user_default',
+            enable_on_install=True,
+        )
+    else:
+        print('Installing as legacy addon:', path)
+        bpy.ops.preferences.addon_install(filepath=path, overwrite=True)
 
 discovered = [mod.__name__ for mod in addon_utils.modules()]
-print('Discovered addons:', discovered)
+print('Discovered modules:', [m for m in discovered if 'vrm' in m.lower() or 'mpfb' in m.lower()])
 
 vrm_ok = False
-mpfb_ok = False
+mpfb_modules = []
 for mod_name in discovered:
     low = mod_name.lower()
     if 'vrm' in low or 'mpfb' in low:
         bpy.ops.preferences.addon_enable(module=mod_name)
-        print('Enabled addon module:', mod_name)
+        print('Enabled module:', mod_name)
         if 'vrm' in low:
             vrm_ok = True
         if 'mpfb' in low:
-            mpfb_ok = True
+            mpfb_modules.append(mod_name)
 
 bpy.ops.wm.save_userpref()
-if not (vrm_ok and mpfb_ok):
-    print(f'Missing required addons (vrm_ok={vrm_ok}, mpfb_ok={mpfb_ok})', file=sys.stderr)
+
+# Verify both addons actually import cleanly before finishing setup
+mpfb_import_ok = False
+for pkg in ['mpfb'] + mpfb_modules:
+    try:
+        importlib.import_module(f'{pkg}.services.humanservice')
+        mpfb_import_ok = True
+        print('Verified MPFB2 import via:', pkg)
+        break
+    except Exception as exc:
+        print('Import probe failed for', pkg, ':', exc)
+
+if not (vrm_ok and mpfb_import_ok):
+    print(f'Setup check failed: vrm_ok={vrm_ok}, mpfb_import_ok={mpfb_import_ok}', file=sys.stderr)
     sys.exit(1)
 "
 

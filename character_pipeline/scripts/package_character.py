@@ -23,6 +23,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from character_pipeline.blender_utils import (
+    clear_scene_preserving_addons,
+    ensure_addons_enabled,
+)
 from character_pipeline.packaging import (
     DEFAULT_STRESS_TEST_POSES,
     OutfitSpec,
@@ -358,10 +362,12 @@ def main(argv: List[str] | None = None) -> int:
     if not base_path.exists():
         raise FileNotFoundError(f"Không tìm thấy canonical base: {base_path}")
 
+    ensure_addons_enabled("vrm", "mpfb")
     if base_path.suffix.lower() == ".blend":
         bpy.ops.wm.open_mainfile(filepath=str(base_path))
+        ensure_addons_enabled("vrm", "mpfb")
     else:
-        bpy.ops.wm.read_factory_settings(use_empty=True)
+        clear_scene_preserving_addons()
         _import_asset(str(base_path))
 
     armature, body = _find_canonical_rig_and_body()

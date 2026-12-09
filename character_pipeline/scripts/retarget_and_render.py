@@ -25,6 +25,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from character_pipeline.blender_utils import (
+    clear_scene_preserving_addons,
+    ensure_addons_enabled,
+)
 from character_pipeline.render_utils import (
     build_ffmpeg_composite_command,
     compute_eevee_render_config,
@@ -87,13 +91,19 @@ def _parse_args(argv: List[str]) -> argparse.Namespace:
 
 
 def _load_character(char_path: Path) -> None:
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    ensure_addons_enabled("vrm", "mpfb")
     suffix = char_path.suffix.lower()
     if suffix == ".blend":
         bpy.ops.wm.open_mainfile(filepath=str(char_path))
-    elif suffix == ".vrm" and hasattr(bpy.ops.import_scene, "vrm"):
-        bpy.ops.import_scene.vrm(filepath=str(char_path))
+        ensure_addons_enabled("vrm", "mpfb")
+    elif suffix == ".vrm":
+        clear_scene_preserving_addons()
+        if hasattr(bpy.ops.import_scene, "vrm"):
+            bpy.ops.import_scene.vrm(filepath=str(char_path))
+        else:
+            bpy.ops.import_scene.gltf(filepath=str(char_path))
     else:
+        clear_scene_preserving_addons()
         bpy.ops.import_scene.gltf(filepath=str(char_path))
 
 
