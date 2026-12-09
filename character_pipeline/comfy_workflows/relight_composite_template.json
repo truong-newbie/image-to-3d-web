@@ -1,0 +1,57 @@
+{
+  "_comment": "ComfyUI API workflow template: Blender RGBA + Depth pass relighting onto real background video. Requires ComfyUI-VideoHelperSuite.",
+  "1": {
+    "class_type": "VHS_LoadVideo",
+    "inputs": {
+      "video": "background.mp4",
+      "force_rate": 30,
+      "frame_load_cap": 300
+    }
+  },
+  "2": {
+    "class_type": "VHS_LoadImagesPath",
+    "inputs": {
+      "directory": "character_pipeline/outputs/fg_rgba",
+      "image_load_cap": 300,
+      "skip_first_images": 0,
+      "select_every_nth": 1
+    }
+  },
+  "3": {
+    "class_type": "VHS_LoadImagesPath",
+    "inputs": {
+      "directory": "character_pipeline/outputs/depth_pass",
+      "image_load_cap": 300,
+      "skip_first_images": 0,
+      "select_every_nth": 1
+    }
+  },
+  "4": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": ["1", 0],
+      "source": ["2", 0],
+      "mask": ["2", 1],
+      "x": 0,
+      "y": 0,
+      "resize_source": true
+    }
+  },
+  "5": {
+    "class_type": "VHS_VideoCombine",
+    "inputs": {
+      "images": ["4", 0],
+      "audio": ["1", 2],
+      "frame_rate": 30,
+      "format": "video/h264-mp4",
+      "filename_prefix": "character_relit_composite",
+      "save_output": true
+    }
+  },
+  "6": {
+    "class_type": "PreviewImage",
+    "inputs": {
+      "images": ["3", 0]
+    }
+  }
+}
