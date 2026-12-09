@@ -46,27 +46,47 @@ except ImportError:  # pragma: no cover - only available inside Blender
     Vector = None
 
 _MPFB_TO_VRM_FALLBACK_ALIASES: Dict[str, Tuple[str, ...]] = {
-    "hips": ("hips", "pelvis", "root"),
-    "spine": ("spine", "spine03", "spine_01"),
-    "chest": ("chest", "spine02", "spine_02"),
-    "upperChest": ("upperChest", "spine01", "spine_03"),
+    "hips": ("hips", "root", "pelvis"),
+    "spine": ("spine", "spine05", "spine04", "spine_01"),
+    "chest": ("chest", "spine03", "spine02", "spine_02"),
+    "upperChest": ("upperChest", "spine01", "spine02", "spine_03"),
     "neck": ("neck", "neck01"),
     "head": ("head",),
-    "leftShoulder": ("leftShoulder", "clavicle_L", "shoulder.L"),
-    "leftUpperArm": ("leftUpperArm", "upperarm_L", "upper_arm.L"),
-    "leftLowerArm": ("leftLowerArm", "lowerarm_L", "forearm.L"),
-    "leftHand": ("leftHand", "hand_L", "hand.L"),
-    "rightShoulder": ("rightShoulder", "clavicle_R", "shoulder.R"),
-    "rightUpperArm": ("rightUpperArm", "upperarm_R", "upper_arm.R"),
-    "rightLowerArm": ("rightLowerArm", "lowerarm_R", "forearm.R"),
-    "rightHand": ("rightHand", "hand_R", "hand.R"),
-    "leftUpperLeg": ("leftUpperLeg", "thigh_L", "thigh.L"),
-    "leftLowerLeg": ("leftLowerLeg", "calf_L", "shin.L"),
-    "leftFoot": ("leftFoot", "foot_L", "foot.L"),
-    "rightUpperLeg": ("rightUpperLeg", "thigh_R", "thigh.R"),
-    "rightLowerLeg": ("rightLowerLeg", "calf_R", "shin.R"),
-    "rightFoot": ("rightFoot", "foot_R", "foot.R"),
+    "leftShoulder": ("leftShoulder", "clavicle.L", "clavicle_L", "shoulder01.L", "shoulder.L"),
+    "leftUpperArm": ("leftUpperArm", "upperarm01.L", "upperarm_L", "upper_arm.L"),
+    "leftLowerArm": ("leftLowerArm", "lowerarm01.L", "lowerarm_L", "forearm.L"),
+    "leftHand": ("leftHand", "wrist.L", "hand_L", "hand.L"),
+    "rightShoulder": ("rightShoulder", "clavicle.R", "clavicle_R", "shoulder01.R", "shoulder.R"),
+    "rightUpperArm": ("rightUpperArm", "upperarm01.R", "upperarm_R", "upper_arm.R"),
+    "rightLowerArm": ("rightLowerArm", "lowerarm01.R", "lowerarm_R", "forearm.R"),
+    "rightHand": ("rightHand", "wrist.R", "hand_R", "hand.R"),
+    "leftUpperLeg": ("leftUpperLeg", "upperleg01.L", "thigh_L", "thigh.L"),
+    "leftLowerLeg": ("leftLowerLeg", "lowerleg01.L", "calf_L", "shin.L"),
+    "leftFoot": ("leftFoot", "foot.L", "foot_L"),
+    "leftToes": ("leftToes", "toe2-1.L", "toe1-1.L"),
+    "rightUpperLeg": ("rightUpperLeg", "upperleg01.R", "thigh_R", "thigh.R"),
+    "rightLowerLeg": ("rightLowerLeg", "lowerleg01.R", "calf_R", "shin.R"),
+    "rightFoot": ("rightFoot", "foot.R", "foot_R"),
+    "rightToes": ("rightToes", "toe2-1.R", "toe1-1.R"),
 }
+
+for _side_label, _dot_side in (("left", "L"), ("right", "R")):
+    for _fnum, (_fname, _segs) in enumerate(
+        (
+            ("Thumb", ("Metacarpal", "Proximal", "Distal")),
+            ("Index", ("Proximal", "Intermediate", "Distal")),
+            ("Middle", ("Proximal", "Intermediate", "Distal")),
+            ("Ring", ("Proximal", "Intermediate", "Distal")),
+            ("Little", ("Proximal", "Intermediate", "Distal")),
+        ),
+        start=1,
+    ):
+        for _sidx, _seg in enumerate(_segs, start=1):
+            _vrm_finger = f"{_side_label}{_fname}{_seg}"
+            _MPFB_TO_VRM_FALLBACK_ALIASES[_vrm_finger] = (
+                _vrm_finger,
+                f"finger{_fnum}-{_sidx}.{_dot_side}",
+            )
 
 
 def _parse_args(argv: List[str]) -> argparse.Namespace:

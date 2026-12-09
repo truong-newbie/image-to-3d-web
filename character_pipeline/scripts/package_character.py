@@ -233,9 +233,30 @@ def _run_arm_stress_test(armature: Any, outfit_objs: List[Any]) -> Dict[str, Any
     depsgraph = bpy.context.evaluated_depsgraph_get()
     pose_bones = armature.pose.bones
     bone_candidates = {
-        "upper_l": ("upperarm_L", "upper_arm.L", "LeftUpperArm", "leftUpperArm", "upperarm.l"),
-        "lower_l": ("lowerarm_L", "forearm.L", "LeftLowerArm", "leftLowerArm", "lowerarm.l"),
-        "upper_r": ("upperarm_R", "upper_arm.R", "RightUpperArm", "rightUpperArm", "upperarm.r"),
+        "upper_l": (
+            "upperarm01.L",
+            "upperarm_L",
+            "upper_arm.L",
+            "LeftUpperArm",
+            "leftUpperArm",
+            "upperarm.l",
+        ),
+        "lower_l": (
+            "lowerarm01.L",
+            "lowerarm_L",
+            "forearm.L",
+            "LeftLowerArm",
+            "leftLowerArm",
+            "lowerarm.l",
+        ),
+        "upper_r": (
+            "upperarm01.R",
+            "upperarm_R",
+            "upper_arm.R",
+            "RightUpperArm",
+            "rightUpperArm",
+            "upperarm.r",
+        ),
     }
 
     def find_pb(candidates: Tuple[str, ...]):
@@ -248,23 +269,23 @@ def _run_arm_stress_test(armature: Any, outfit_objs: List[Any]) -> Dict[str, Any
     pb_ll = find_pb(bone_candidates["lower_l"])
     pb_ur = find_pb(bone_candidates["upper_r"])
     if pb_ul is None and pb_ur is None:
+        sample = list(pose_bones.keys())[:25]
         raise RuntimeError(
-            "Không tìm thấy xương upper arm để chạy stress test; kiểm tra tên xương armature."
+            f"Không tìm thấy xương upper arm để chạy stress test; pose_bones mẫu: {sample}"
         )
 
-    rest_centroids: Dict[str, Tuple[float, float, float]] = {}
+    rest_samples: Dict[str, List[Tuple[int, Tuple[float, float, float]]]] = {}
     depsgraph.update()
     for outfit_obj in outfit_objs:
         eval_obj = outfit_obj.evaluated_get(depsgraph)
         eval_mesh = eval_obj.to_mesh()
         n = len(eval_mesh.vertices)
         if n > 0:
-            s = [0.0, 0.0, 0.0]
-            for v in eval_mesh.vertices:
-                s[0] += v.co.x
-                s[1] += v.co.y
-                s[2] += v.co.z
-            rest_centroids[outfit_obj.name] = (s[0] / n, s[1] / n, s[2] / n)
+            step = max(1, n // 200)
+            rest_samples[outfit_obj.name] = [
+                (idx, (eval_mesh.vertices[idx].co.x, eval_mesh.vertices[idx].co.y, eval_mesh.vertices[idx].co.z))
+                for idx in range(0, n, step)
+            ]
         eval_obj.to_mesh_clear()
 
     results: List[Dict[str, Any]] = []
@@ -282,7 +303,7 @@ def _run_arm_stress_test(armature: Any, outfit_objs: List[Any]) -> Dict[str, Any
         depsgraph.update()
         evaluated_ok = True
         vertex_stats = {}
-        centroid_shifts = {}
+        max_shifts = {}
         for outfit_obj in outfit_objs:
             eval_obj = outfit_obj.evaluated_get(depsgraph)
             eval_mesh = eval_obj.to_mesh()
@@ -290,16 +311,15 @@ def _run_arm_stress_test(armature: Any, outfit_objs: List[Any]) -> Dict[str, Any
             vertex_stats[outfit_obj.name] = n
             if n == 0:
                 evaluated_ok = False
-            elif outfit_obj.name in rest_centroids:
-                s = [0.0, 0.0, 0.0]
-                for v in eval_mesh.vertices:
-                    s[0] += v.co.x
-                    s[1] += v.co.y
-                    s[2] += v.co.z
-                rc = rest_centroids[outfit_obj.name]
-                shift = math.sqrt((s[0] / n - rc[0]) ** 2 + (s[1] / n - rc[1]) ** 2 + (s[2] / n - rc[2]) ** 2)
-                centroid_shifts[outfit_obj.name] = round(shift, 5)
-                if shift < 1e-4:
+            elif outfit_obj.name in rest_samples:
+                max_shift = 0.0
+                for idx, rc in rest_samples[outfit_obj.name]:
+                    v = eval_mesh.vertices[idx].co
+                    dist = math.sqrt((v.x - rc[0]) ** 2 + (v.y - rc[1]) ** 2 + (v.z - rc[2]) ** 2)
+                    if dist > max_shift:
+                        max_shift = dist
+                max_shifts[outfit_obj.name] = round(max_shift, 5)
+                if max_shift < 1e-4:
                     evaluated_ok = False
             eval_obj.to_mesh_clear()
 
@@ -308,7 +328,7 @@ def _run_arm_stress_test(armature: Any, outfit_objs: List[Any]) -> Dict[str, Any
                 "pose": pose_label,
                 "evaluated_ok": evaluated_ok,
                 "outfit_vertex_counts": vertex_stats,
-                "centroid_shifts_m": centroid_shifts,
+                "max_vertex_shift_m": max_shifts,
             }
         )
 
