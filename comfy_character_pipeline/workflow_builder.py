@@ -127,6 +127,7 @@ def build_animate_prompt(
     graph["10"]["inputs"]["width"] = int(cfg.width)
     graph["10"]["inputs"]["height"] = int(cfg.height)
     graph["10"]["inputs"]["num_frames"] = int(chunk.frame_load_cap)
+    graph["10"]["inputs"]["frame_window_size"] = min(77, int(chunk.frame_load_cap))
 
     graph["11"]["inputs"]["steps"] = int(cfg.steps)
     graph["11"]["inputs"]["cfg"] = float(cfg.cfg)

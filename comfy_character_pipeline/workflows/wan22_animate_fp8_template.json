@@ -21,6 +21,8 @@
       "video": "actor.mp4",
       "force_rate": 24,
       "force_size": "Disabled",
+      "custom_width": 0,
+      "custom_height": 0,
       "frame_load_cap": 81,
       "skip_first_frames": 0,
       "select_every_nth": 1
@@ -88,7 +90,12 @@
     "class_type": "WanVideoClipVisionEncode",
     "inputs": {
       "clip_vision": ["6", 0],
-      "image_1": ["14", 0]
+      "image_1": ["14", 0],
+      "strength_1": 1.0,
+      "strength_2": 1.0,
+      "crop": "center",
+      "combine_embeds": "average",
+      "force_offload": true
     }
   },
   "10": {
@@ -100,7 +107,12 @@
       "pose_images": ["3", 0],
       "width": 720,
       "height": 1280,
-      "num_frames": 81
+      "num_frames": 81,
+      "force_offload": true,
+      "frame_window_size": 77,
+      "colormatch": "disabled",
+      "pose_strength": 1.0,
+      "face_strength": 1.0
     }
   },
   "11": {
@@ -113,7 +125,9 @@
       "cfg": 4.5,
       "shift": 5.0,
       "seed": 42,
-      "scheduler": "unipc"
+      "scheduler": "unipc",
+      "force_offload": true,
+      "riflex_freq_index": 0
     }
   },
   "12": {
@@ -121,7 +135,11 @@
     "inputs": {
       "vae": ["7", 0],
       "samples": ["11", 0],
-      "enable_vae_tiling": true
+      "enable_vae_tiling": true,
+      "tile_x": 272,
+      "tile_y": 272,
+      "tile_stride_x": 144,
+      "tile_stride_y": 128
     }
   },
   "13": {
@@ -129,7 +147,9 @@
     "inputs": {
       "images": ["12", 0],
       "frame_rate": 24,
+      "loop_count": 0,
       "format": "video/h264-mp4",
+      "pingpong": false,
       "filename_prefix": "wan_animate_chunk",
       "save_output": true
     }
