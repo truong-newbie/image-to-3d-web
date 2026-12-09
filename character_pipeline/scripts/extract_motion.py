@@ -148,15 +148,25 @@ def _extract_mediapipe_frames(video_path: Path, target_fps: Optional[float]) -> 
 
             if res.pose_world_landmarks is not None:
                 pose_pts = _landmark_list_to_tuples(res.pose_world_landmarks)
+                pose_vis = [float(getattr(p, "visibility", 1.0)) for p in res.pose_world_landmarks.landmark]
                 left_hand = _landmark_list_to_tuples(res.left_hand_landmarks) if res.left_hand_landmarks else None
                 right_hand = _landmark_list_to_tuples(res.right_hand_landmarks) if res.right_hand_landmarks else None
-                rotations = landmarks_to_vrm_quats(pose_pts, left_hand=left_hand, right_hand=right_hand)
+                rotations = landmarks_to_vrm_quats(
+                    pose_pts,
+                    left_hand=left_hand,
+                    right_hand=right_hand,
+                    pose_visibilities=pose_vis,
+                )
                 hip_mid = (
                     0.5 * (pose_pts[23][0] + pose_pts[24][0]),
                     0.5 * (pose_pts[23][1] + pose_pts[24][1]),
                     0.5 * (pose_pts[23][2] + pose_pts[24][2]),
                 )
-                hips_trans = [round(v, 5) for v in mp_world_to_zup(hip_mid)]
+                hips_trans = (
+                    [round(v, 5) for v in mp_world_to_zup(hip_mid)]
+                    if min(pose_vis[23], pose_vis[24]) >= 0.45
+                    else [0.0, 0.0, 0.0]
+                )
 
             expressions: Dict[str, float] = {}
             if res.face_landmarks is not None and len(res.face_landmarks.landmark) >= 387:

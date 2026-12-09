@@ -46,118 +46,136 @@ def _make_material(name: str, rgba: Tuple[float, float, float, float], roughness
     return mat
 
 
-def _build_tube_part(
+def _build_polyline_tube(
     bm,
     *,
-    center_start: Tuple[float, float, float],
-    center_end: Tuple[float, float, float],
-    radius_start: float,
-    radius_end: float,
+    points: List[Tuple[Tuple[float, float, float], float]],
     segments: int = 20,
-    rings: int = 8,
-    axis: str = "Z",
-    aspect_xy: Tuple[float, float] = (1.0, 0.72),
-) -> None:
-    """Creates a segmented tubular garment shell in BMesh with loop cuts for clean deformation."""
+    sub_steps: int = 4,
+    aspect_xy: Tuple[float, float] = (1.0, 1.0),
+) -> List[Any]:
+    """Builds a smooth 3D tube along arbitrary (point, radius) keypoints perpendicular to tangent."""
     import math
     from mathutils import Vector  # type: ignore
 
-    p0 = Vector(center_start)
-    p1 = Vector(center_end)
+    samples: List[Tuple[Vector, float]] = []
+    for idx in range(len(points) - 1):
+        p0 = Vector(points[idx][0])
+        r0 = float(points[idx][1])
+        p1 = Vector(points[idx + 1][0])
+        r1 = float(points[idx + 1][1])
+        steps = sub_steps
+        for s in range(steps + (1 if idx == len(points) - 2 else 0)):
+            t = s / float(steps)
+            samples.append((p0.lerp(p1, t), r0 * (1.0 - t) + r1 * t))
+
     ring_verts = []
-    for r_idx in range(rings + 1):
-        t = r_idx / float(rings)
-        center = p0.lerp(p1, t)
-        radius = radius_start * (1.0 - t) + radius_end * t
+    for i, (center, radius) in enumerate(samples):
+        if i == 0:
+            tangent = (samples[1][0] - samples[0][0]).normalized()
+        elif i == len(samples) - 1:
+            tangent = (samples[-1][0] - samples[-2][0]).normalized()
+        else:
+            tangent = (samples[i + 1][0] - samples[i - 1][0]).normalized()
+
+        ref = Vector((0.0, 1.0, 0.0)) if abs(tangent.y) < 0.9 else Vector((1.0, 0.0, 0.0))
+        u = tangent.cross(ref).normalized()
+        v = tangent.cross(u).normalized()
+
         verts = []
         for s_idx in range(segments):
             theta = (2.0 * math.pi * s_idx) / segments
-            if axis == "Z":
-                offset = Vector(
-                    (
-                        math.cos(theta) * radius * aspect_xy[0],
-                        math.sin(theta) * radius * aspect_xy[1],
-                        0.0,
-                    )
-                )
-            else:
-                offset = Vector(
-                    (
-                        0.0,
-                        math.cos(theta) * radius * aspect_xy[1],
-                        math.sin(theta) * radius * aspect_xy[0],
-                    )
-                )
+            offset = u * (math.cos(theta) * radius * aspect_xy[0]) + v * (math.sin(theta) * radius * aspect_xy[1])
             verts.append(bm.verts.new(center + offset))
         ring_verts.append(verts)
 
-    for r_idx in range(rings):
+    created_faces = []
+    for r_idx in range(len(ring_verts) - 1):
         r0 = ring_verts[r_idx]
         r1 = ring_verts[r_idx + 1]
         for s_idx in range(segments):
             nxt = (s_idx + 1) % segments
-            bm.faces.new((r0[s_idx], r0[nxt], r1[nxt], r1[s_idx]))
+            created_faces.append(bm.faces.new((r0[s_idx], r0[nxt], r1[nxt], r1[s_idx])))
+    return created_faces
 
 
 def _create_garment_object(
     *,
     name: str,
-    torso_bottom_z: float,
-    torso_top_z: float,
-    torso_bottom_radius: float,
-    torso_top_radius: float,
-    sleeve_length: float,
-    sleeve_radius: float,
+    torso_profile: List[Tuple[Tuple[float, float, float], float]],
+    sleeve_radius_shoulder: float,
+    sleeve_radius_wrist: float,
     main_color: Tuple[float, float, float, float],
     trim_color: Tuple[float, float, float, float],
+    pants_color: Tuple[float, float, float, float],
 ):
     mesh = bpy.data.meshes.new(f"{name}_Mesh")
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
 
     bm = bmesh.new()
-    # Main torso shell aligned to MPFB2 default human (~1.72m tall, shoulders ~1.40m).
-    _build_tube_part(
+    # 1. Contoured torso aligned to MPFB2 default human (1.659m height) with clean shell clearance
+    torso_faces = _build_polyline_tube(
         bm,
-        center_start=(0.0, 0.0, torso_bottom_z),
-        center_end=(0.0, 0.0, torso_top_z),
-        radius_start=torso_bottom_radius,
-        radius_end=torso_top_radius,
-        segments=24,
-        rings=12,
-        axis="Z",
-        aspect_xy=(1.0, 0.68),
+        points=torso_profile,
+        segments=28,
+        sub_steps=3,
+        aspect_xy=(1.0, 0.78),
     )
 
-    # Left and right sleeves angled gently downward in relaxed A-pose matching MPFB2 default rig.
-    shoulder_z = torso_top_z - 0.07
+    # 2. Sleeves following exact MPFB2 shoulder -> elbow -> wrist joints
+    sleeve_faces = []
     for sign in (-1.0, 1.0):
-        _build_tube_part(
-            bm,
-            center_start=(sign * 0.16, 0.0, shoulder_z),
-            center_end=(sign * (0.16 + sleeve_length * 0.88), 0.0, shoulder_z - sleeve_length * 0.48),
-            radius_start=sleeve_radius,
-            radius_end=sleeve_radius * 0.78,
-            segments=16,
-            rings=10,
-            axis="X",
-            aspect_xy=(1.0, 1.0),
+        sleeve_faces.extend(
+            _build_polyline_tube(
+                bm,
+                points=[
+                    ((sign * 0.145, -0.022, 1.318), sleeve_radius_shoulder),
+                    ((sign * 0.331, -0.022, 1.140), sleeve_radius_shoulder * 0.88),
+                    ((sign * 0.442, -0.168, 1.026), sleeve_radius_wrist),
+                ],
+                segments=18,
+                sub_steps=4,
+                aspect_xy=(1.0, 1.0),
+            )
+        )
+
+    # 3. Full trousers fitted over MPFB2 upperleg -> lowerleg -> ankle joints (tucked at waist)
+    pants_faces = []
+    for sign in (-1.0, 1.0):
+        pants_faces.extend(
+            _build_polyline_tube(
+                bm,
+                points=[
+                    ((sign * 0.105, -0.022, 0.820), 0.130),
+                    ((sign * 0.125, -0.034, 0.650), 0.128),
+                    ((sign * 0.145, -0.042, 0.450), 0.098),
+                    ((sign * 0.176, -0.028, 0.105), 0.074),
+                ],
+                segments=18,
+                sub_steps=3,
+                aspect_xy=(1.0, 1.0),
+            )
         )
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    top_z = torso_profile[-1][0][2]
+    for f in torso_faces:
+        f.smooth = True
+        f.material_index = 1 if f.calc_center_median().z > top_z - 0.045 else 0
+    for f in sleeve_faces:
+        f.smooth = True
+        f.material_index = 0
+    for f in pants_faces:
+        f.smooth = True
+        f.material_index = 2
+
     bm.to_mesh(mesh)
     bm.free()
 
-    main_mat = _make_material(f"{name}_PrimaryMat", main_color, roughness=0.48)
-    trim_mat = _make_material(f"{name}_TrimMat", trim_color, roughness=0.35)
-    mesh.materials.append(main_mat)
-    mesh.materials.append(trim_mat)
-
-    for poly in mesh.polygons:
-        poly.use_smooth = True
-        if poly.center.z > torso_top_z - 0.04:
-            poly.material_index = 1
-
+    mesh.materials.append(_make_material(f"{name}_PrimaryMat", main_color, roughness=0.48))
+    mesh.materials.append(_make_material(f"{name}_TrimMat", trim_color, roughness=0.35))
+    mesh.materials.append(_make_material(f"{name}_PantsMat", pants_color, roughness=0.58))
     return obj
 
 
@@ -187,28 +205,35 @@ def main(argv: List[str] | None = None) -> int:
     _clear_scene()
     ao_dai = _create_garment_object(
         name="ao_dai_sample",
-        torso_bottom_z=0.42,
-        torso_top_z=1.46,
-        torso_bottom_radius=0.25,
-        torso_top_radius=0.20,
-        sleeve_length=0.52,
-        sleeve_radius=0.075,
-        main_color=(0.68, 0.10, 0.14, 1.0),
-        trim_color=(0.86, 0.68, 0.24, 1.0),
+        torso_profile=[
+            ((0.0, -0.022, 0.45), 0.235),
+            ((0.0, -0.022, 0.80), 0.195),
+            ((0.0, -0.020, 1.00), 0.165),
+            ((0.0, -0.022, 1.24), 0.192),
+            ((0.0, -0.022, 1.350), 0.118),
+        ],
+        sleeve_radius_shoulder=0.070,
+        sleeve_radius_wrist=0.052,
+        main_color=(0.74, 0.10, 0.15, 1.0),
+        trim_color=(0.90, 0.72, 0.22, 1.0),
+        pants_color=(0.92, 0.91, 0.88, 1.0),
     )
     _export_single_glb(ao_dai, out_dir / "ao_dai_sample.glb")
 
     _clear_scene()
     vest = _create_garment_object(
         name="vest_sample",
-        torso_bottom_z=0.78,
-        torso_top_z=1.45,
-        torso_bottom_radius=0.21,
-        torso_top_radius=0.21,
-        sleeve_length=0.50,
-        sleeve_radius=0.080,
-        main_color=(0.10, 0.14, 0.24, 1.0),
-        trim_color=(0.90, 0.90, 0.92, 1.0),
+        torso_profile=[
+            ((0.0, -0.022, 0.76), 0.195),
+            ((0.0, -0.020, 1.00), 0.168),
+            ((0.0, -0.022, 1.24), 0.196),
+            ((0.0, -0.022, 1.350), 0.122),
+        ],
+        sleeve_radius_shoulder=0.072,
+        sleeve_radius_wrist=0.054,
+        main_color=(0.11, 0.16, 0.28, 1.0),
+        trim_color=(0.92, 0.92, 0.94, 1.0),
+        pants_color=(0.09, 0.11, 0.17, 1.0),
     )
     _export_single_glb(vest, out_dir / "vest_sample.glb")
 

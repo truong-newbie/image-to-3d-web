@@ -192,6 +192,52 @@ def _apply_outfit_visibility(armature: Any, manifest_path: Optional[Path], activ
                 mod.show_render = enable
 
 
+_VRM_TPOSE_REST_AXES: Dict[str, Tuple[float, float, float]] = {
+    "spine": (0.0, 0.0, 1.0),
+    "chest": (0.0, 0.0, 1.0),
+    "upperChest": (0.0, 0.0, 1.0),
+    "neck": (0.0, 0.0, 1.0),
+    "head": (0.0, 0.0, 1.0),
+    "leftShoulder": (1.0, 0.0, 0.0),
+    "leftUpperArm": (1.0, 0.0, 0.0),
+    "leftLowerArm": (1.0, 0.0, 0.0),
+    "leftHand": (1.0, 0.0, 0.0),
+    "rightShoulder": (-1.0, 0.0, 0.0),
+    "rightUpperArm": (-1.0, 0.0, 0.0),
+    "rightLowerArm": (-1.0, 0.0, 0.0),
+    "rightHand": (-1.0, 0.0, 0.0),
+    "leftUpperLeg": (0.0, 0.0, -1.0),
+    "leftLowerLeg": (0.0, 0.0, -1.0),
+    "leftFoot": (0.0, -1.0, 0.0),
+    "rightUpperLeg": (0.0, 0.0, -1.0),
+    "rightLowerLeg": (0.0, 0.0, -1.0),
+    "rightFoot": (0.0, -1.0, 0.0),
+}
+
+_VRM_PARENT_CHAIN: Tuple[Tuple[str, Optional[str]], ...] = (
+    ("hips", None),
+    ("spine", "hips"),
+    ("chest", "spine"),
+    ("upperChest", "chest"),
+    ("neck", "upperChest"),
+    ("head", "neck"),
+    ("leftShoulder", "upperChest"),
+    ("leftUpperArm", "leftShoulder"),
+    ("leftLowerArm", "leftUpperArm"),
+    ("leftHand", "leftLowerArm"),
+    ("rightShoulder", "upperChest"),
+    ("rightUpperArm", "rightShoulder"),
+    ("rightLowerArm", "rightUpperArm"),
+    ("rightHand", "rightLowerArm"),
+    ("leftUpperLeg", "hips"),
+    ("leftLowerLeg", "leftUpperLeg"),
+    ("leftFoot", "leftLowerLeg"),
+    ("rightUpperLeg", "hips"),
+    ("rightLowerLeg", "rightUpperLeg"),
+    ("rightFoot", "rightLowerLeg"),
+)
+
+
 def _world_delta_to_bone_local(pb: Any, quat_wxyz: List[float]) -> Any:
     """Converts a canonical world-axis rotation delta into pose bone local rest space."""
     q_world = Quaternion(quat_wxyz).normalized()
@@ -210,7 +256,48 @@ def _apply_motion_keyframes(armature: Any, payload: Dict[str, Any]) -> None:
         frame_num = idx + 1
         bpy.context.scene.frame_set(frame_num)
 
-        for vrm_bone, quat_wxyz in frame.get("rotations", {}).items():
+        rots = frame.get("rotations", {})
+        # Build canonical world T-pose orientations down the VRM chain, then retarget by direction
+        # alignment onto the Blender armature's actual A/T rest pose.
+        vrm_global_q: Dict[str, Any] = {}
+        for vrm_bone, vrm_parent in _VRM_PARENT_CHAIN:
+            parent_q = vrm_global_q.get(vrm_parent, Quaternion((1.0, 0.0, 0.0, 0.0))) if vrm_parent else Quaternion((1.0, 0.0, 0.0, 0.0))
+            local_raw = rots.get(vrm_bone)
+            vrm_global_q[vrm_bone] = (parent_q @ Quaternion(local_raw).normalized()) if local_raw else parent_q
+
+        arm_posed_global: Dict[str, Any] = {}
+        for vrm_bone, _ in _VRM_PARENT_CHAIN:
+            arm_bone_name = bone_map.get(vrm_bone)
+            if not arm_bone_name:
+                continue
+            pb = armature.pose.bones[arm_bone_name]
+            pb.rotation_mode = "QUATERNION"
+            rest_global = pb.bone.matrix_local.to_3x3().to_quaternion()
+
+            if vrm_bone in rots and vrm_bone in _VRM_TPOSE_REST_AXES:
+                tpose_axis = Vector(_VRM_TPOSE_REST_AXES[vrm_bone]).normalized()
+                desired_dir = (vrm_global_q[vrm_bone] @ tpose_axis).normalized()
+                rest_dir = (rest_global @ Vector((0.0, 1.0, 0.0))).normalized()
+                desired_global = rest_dir.rotation_difference(desired_dir) @ rest_global
+            elif vrm_bone in rots:
+                desired_global = Quaternion(rots[vrm_bone]).normalized() @ rest_global
+            else:
+                desired_global = rest_global
+
+            if pb.parent is not None:
+                parent_rest = pb.parent.bone.matrix_local.to_3x3().to_quaternion()
+                parent_posed = arm_posed_global.get(pb.parent.name, parent_rest)
+                rel_rest = parent_rest.inverted() @ rest_global
+                pb.rotation_quaternion = (parent_posed @ rel_rest).inverted() @ desired_global
+                arm_posed_global[pb.name] = parent_posed @ rel_rest @ pb.rotation_quaternion
+            else:
+                pb.rotation_quaternion = rest_global.inverted() @ desired_global
+                arm_posed_global[pb.name] = desired_global
+            pb.keyframe_insert(data_path="rotation_quaternion", frame=frame_num)
+
+        for vrm_bone, quat_wxyz in rots.items():
+            if any(b == vrm_bone for b, _ in _VRM_PARENT_CHAIN):
+                continue
             arm_bone_name = bone_map.get(vrm_bone)
             if not arm_bone_name:
                 continue
@@ -256,8 +343,8 @@ def _setup_lighting_and_camera(scene: Any, cfg: Dict[str, Any], frames_dir: Path
     cam_data.lens = 50.0
     cam_obj = bpy.data.objects.new("StageCam", cam_data)
     scene.collection.objects.link(cam_obj)
-    cam_obj.location = (0.0, -3.1, 1.15)
-    cam_obj.rotation_euler = Euler((math.radians(86.0), 0.0, 0.0), "XYZ")
+    cam_obj.location = (0.0, -3.0, 0.92)
+    cam_obj.rotation_euler = Euler((math.radians(88.5), 0.0, 0.0), "XYZ")
     scene.camera = cam_obj
 
     for light_name, loc, energy in (

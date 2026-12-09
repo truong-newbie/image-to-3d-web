@@ -135,7 +135,7 @@ if not (vrm_ok and mpfb_import_ok):
     sys.exit(1)
 "
 
-echo "[4/4] Installing Python mocap dependencies (mediapipe + opencv)..."
-pip install -q mediapipe opencv-python-headless numpy scipy
+echo "[4/4] Installing Python mocap dependencies (mediapipe 0.10.x + opencv)..."
+pip install -q "mediapipe>=0.10.14,<0.10.30" "opencv-python-headless<4.12" "numpy<2" scipy
 
 echo "Setup finished! Blender binary: $BLENDER_DIR/blender"

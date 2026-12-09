@@ -75,11 +75,11 @@ def _assign_mask_vertex_groups(mesh_obj) -> None:
     }
     for v in verts:
         hz = (v.co.z - min_z) / span
-        if 0.48 <= hz <= 0.84 and abs(v.co.x) <= 0.21:
+        if 0.48 <= hz <= 0.805 and abs(v.co.x) <= 0.185:
             groups["mask_torso"].append(v.index)
-        if 0.36 <= hz <= 0.85 and abs(v.co.x) > 0.21:
+        if 0.36 <= hz <= 0.80 and abs(v.co.x) > 0.21:
             groups["mask_arms"].append(v.index)
-        if 0.03 <= hz < 0.50 and abs(v.co.x) <= 0.25:
+        if 0.05 <= hz < 0.49 and abs(v.co.x) <= 0.23:
             groups["mask_legs"].append(v.index)
         if hz > 0.855:
             groups["mask_head"].append(v.index)
@@ -146,6 +146,16 @@ def build_canonical_base(out_path: Path, gender: float = 0.5) -> None:
         raise RuntimeError("MPFB2 không tạo được basemesh.")
     basemesh.name = "CanonicalBody"
     print(f"[base] CanonicalBody dimensions (m): {tuple(round(v, 3) for v in basemesh.dimensions)}")
+
+    # Assign a warm natural skin shader so EEVEE renders don't look like raw gray clay.
+    skin_mat = bpy.data.materials.new(name="CanonicalSkinMat")
+    skin_mat.use_nodes = True
+    bsdf = skin_mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf is not None:
+        bsdf.inputs["Base Color"].default_value = (0.76, 0.56, 0.43, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.52
+    basemesh.data.materials.clear()
+    basemesh.data.materials.append(skin_mat)
 
     rig_obj = HumanService.add_builtin_rig(basemesh, "default", import_weights=True)
     if rig_obj is None:

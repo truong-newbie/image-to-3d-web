@@ -327,31 +327,63 @@ def landmarks_to_vrm_quats(
     pose_landmarks: Sequence[Vec3],
     left_hand: Optional[Sequence[Vec3]] = None,
     right_hand: Optional[Sequence[Vec3]] = None,
+    pose_visibilities: Optional[Sequence[float]] = None,
 ) -> Dict[str, List[float]]:
-    """Converts MediaPipe 33-pt Pose (+ optional 21-pt Hands) into VRM bone quaternions [w,x,y,z]."""
+    """Converts MediaPipe 33-pt Pose (+ optional 21-pt Hands) into VRM bone quaternions [w,x,y,z].
+
+    When `pose_visibilities` is supplied, off-screen limbs (visibility < 0.45) remain upright
+    in standing rest pose rather than applying MediaPipe hallucinations.
+    """
     if len(pose_landmarks) < 29:
         raise ValueError(f"Cần tối thiểu 29 pose landmarks (nhận {len(pose_landmarks)}).")
+
+    def _vis_ok(*indices: int, threshold: float = 0.45) -> bool:
+        if pose_visibilities is None:
+            return True
+        return all(
+            idx < len(pose_visibilities) and float(pose_visibilities[idx]) >= threshold
+            for idx in indices
+        )
 
     pts = [_mp_world_to_zup(p) for p in pose_landmarks]
     hip_center = _midpoint(pts[23], pts[24])
     shoulder_center = _midpoint(pts[11], pts[12])
     ear_center = _midpoint(pts[7], pts[8])
 
-    torso_dir = vec_normalize(vec_sub(shoulder_center, hip_center))
-    q_hips = quat_from_vectors((0.0, 0.0, 1.0), torso_dir) if vec_norm(torso_dir) > 1e-5 else (1.0, 0.0, 0.0, 0.0)
+    if _vis_ok(11, 12, 23, 24, threshold=0.35):
+        torso_dir = vec_normalize(vec_sub(shoulder_center, hip_center))
+        q_hips = quat_from_vectors((0.0, 0.0, 1.0), torso_dir) if vec_norm(torso_dir) > 1e-5 else (1.0, 0.0, 0.0, 0.0)
+    else:
+        q_hips = (1.0, 0.0, 0.0, 0.0)
 
     head_dir = vec_normalize(vec_sub(ear_center, shoulder_center))
     q_head_world = quat_from_vectors((0.0, 0.0, 1.0), head_dir) if vec_norm(head_dir) > 1e-5 else q_hips
 
-    q_ul_world = quat_from_vectors((1.0, 0.0, 0.0), vec_sub(pts[13], pts[11]))
-    q_ll_world = quat_from_vectors((1.0, 0.0, 0.0), vec_sub(pts[15], pts[13]))
-    q_ur_world = quat_from_vectors((-1.0, 0.0, 0.0), vec_sub(pts[14], pts[12]))
-    q_lr_world = quat_from_vectors((-1.0, 0.0, 0.0), vec_sub(pts[16], pts[14]))
+    q_ul_world = (
+        quat_from_vectors((1.0, 0.0, 0.0), vec_sub(pts[13], pts[11]))
+        if _vis_ok(11, 13, threshold=0.35)
+        else quat_from_vectors((1.0, 0.0, 0.0), (0.65, 0.0, -0.76))
+    )
+    q_ll_world = (
+        quat_from_vectors((1.0, 0.0, 0.0), vec_sub(pts[15], pts[13]))
+        if _vis_ok(13, 15, threshold=0.35)
+        else q_ul_world
+    )
+    q_ur_world = (
+        quat_from_vectors((-1.0, 0.0, 0.0), vec_sub(pts[14], pts[12]))
+        if _vis_ok(12, 14, threshold=0.35)
+        else quat_from_vectors((-1.0, 0.0, 0.0), (-0.65, 0.0, -0.76))
+    )
+    q_lr_world = (
+        quat_from_vectors((-1.0, 0.0, 0.0), vec_sub(pts[16], pts[14]))
+        if _vis_ok(14, 16, threshold=0.35)
+        else q_ur_world
+    )
 
-    q_lul_world = quat_from_vectors((0.0, 0.0, -1.0), vec_sub(pts[25], pts[23]))
-    q_lll_world = quat_from_vectors((0.0, 0.0, -1.0), vec_sub(pts[27], pts[25]))
-    q_rul_world = quat_from_vectors((0.0, 0.0, -1.0), vec_sub(pts[26], pts[24]))
-    q_rll_world = quat_from_vectors((0.0, 0.0, -1.0), vec_sub(pts[28], pts[26]))
+    q_lul_world = quat_from_vectors((0.0, 0.0, -1.0), vec_sub(pts[25], pts[23])) if _vis_ok(23, 25) else (1.0, 0.0, 0.0, 0.0)
+    q_lll_world = quat_from_vectors((0.0, 0.0, -1.0), vec_sub(pts[27], pts[25])) if _vis_ok(25, 27) else q_lul_world
+    q_rul_world = quat_from_vectors((0.0, 0.0, -1.0), vec_sub(pts[26], pts[24])) if _vis_ok(24, 26) else (1.0, 0.0, 0.0, 0.0)
+    q_rll_world = quat_from_vectors((0.0, 0.0, -1.0), vec_sub(pts[28], pts[26])) if _vis_ok(26, 28) else q_rul_world
 
     rotations: Dict[str, List[float]] = {
         "hips": [round(c, 6) for c in q_hips],
