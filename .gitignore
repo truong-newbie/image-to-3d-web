@@ -403,6 +403,8 @@ exported_glb/
 web_app/saved_artifacts/
 character_pipeline/assets/
 character_pipeline/outputs/
+comfy_character_pipeline/outputs/
+comfy_character_pipeline/weights/
 __pycache__/
 *.pyc
 .env
