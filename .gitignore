@@ -399,7 +399,10 @@ FodyWeavers.xsd
 
 # TRELLIS web app & Python cache
 api_outputs/
+exported_glb/
 web_app/saved_artifacts/
+character_pipeline/assets/
+character_pipeline/outputs/
 __pycache__/
 *.pyc
 .env
