@@ -68,7 +68,7 @@ for sub in ("diffusion_models", "text_encoders", "clip_vision", "vae"):
 
 downloads = [
     ("Kijai/WanVideo_comfy_fp8_scaled", f"Wan22Animate/{wan_file}", models / "diffusion_models"),
-    ("Comfy-Org/Wan_2.1_ComfyUI_repackaged", "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors", models / "text_encoders"),
+    ("Kijai/WanVideo_comfy", "umt5-xxl-enc-fp8_e4m3fn.safetensors", models / "text_encoders"),
     ("Comfy-Org/Wan_2.1_ComfyUI_repackaged", "split_files/clip_vision/clip_vision_h.safetensors", models / "clip_vision"),
     ("Comfy-Org/Wan_2.1_ComfyUI_repackaged", "split_files/vae/wan_2.1_vae.safetensors", models / "vae"),
 ]
