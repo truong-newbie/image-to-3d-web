@@ -51,7 +51,7 @@
   "16": {
     "class_type": "WanVideoBlockSwap",
     "inputs": {
-      "blocks_to_swap": 20,
+      "blocks_to_swap": 24,
       "offload_img_emb": true,
       "offload_txt_emb": true,
       "use_non_blocking": false
@@ -61,9 +61,10 @@
     "class_type": "WanVideoModelLoader",
     "inputs": {
       "model": "Wan2_2-Animate-14B_fp8_e4m3fn_scaled_KJ.safetensors",
-      "base_precision": "bf16",
+      "base_precision": "fp16",
       "quantization": "fp8_e4m3fn",
       "load_device": "offload_device",
+      "attention_mode": "sdpa",
       "block_swap_args": ["16", 0]
     }
   },
