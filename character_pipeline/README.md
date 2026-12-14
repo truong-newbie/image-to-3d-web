@@ -111,9 +111,16 @@ không có clip phù hợp, pipeline tự tạo các action CC0 trong
 
 ### Dùng trên web và Unity
 
-- Chạy `python web_app/local_app.py`, cuộn tới “Hướng dẫn viên 3D”, rồi chọn Áo dài/Vest hoặc bấm một trong bốn nút animation.
+- Chạy `python web_app/local_app.py`, cuộn tới “3. Hướng dẫn viên 3D”:
+  - Chọn **Áo dài** / **Vest** (đã giữ đủ bắp tay và giày), hoặc **Áp ảnh vải / áo** để phủ họa tiết tức thì (0 GPU) với tùy chọn cắt tâm 60%, lặp UV `1–8x` và màu pha.
+  - Bấm chọn **16 clip mocap thật** từ `UAL1_Standard.glb` hoặc ghép **Playlist** chạy nối tiếp nhiều hành động.
+  - Bấm **Mở .glb từ máy** để xem trực tiếp các model custom đã rig (ví dụ từ Mixamo).
 - Unity: cài UniVRM, kéo `guide.vrm` vào Assets và dùng prefab được import; VRM chứa mapping Humanoid. Với `guide_nodraco.glb`, dùng glTFast để import mesh/skinning/animation. Dùng VRM khi cần Avatar Humanoid trực tiếp.
 - Khi tự đổi outfit trong Unity, bật một trong `Outfit_vest`/`Outfit_aodai` và ẩn `Body_covered`.
+
+### Phương án 3 — Đồ dáng lạ (`colab_custom_outfit_3d.ipynb`: FASHN VTON -> TRELLIS -> Mixamo)
+
+Khi cần tạo trang phục có phom cắt may hoàn toàn khác (quân phục, cổ trang, áo khoác…), chạy `character_pipeline/colab_custom_outfit_3d.ipynb` trên Colab GPU để mặc ảnh đồ lên ảnh người mẫu A-pose bằng FASHN VTON -> xuất `custom_character_static.glb` bằng TRELLIS -> kéo lên `mixamo.com` gắn xương trong ~1 phút rồi mở lại trên web hoặc Unity.
 
 ### Hướng 2 — Nạp chuyển động thật từ video (`colab_gvhmr_guide.ipynb` + `--motion`)
 
