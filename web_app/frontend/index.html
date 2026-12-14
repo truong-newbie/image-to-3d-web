@@ -329,9 +329,30 @@
       </section>
     </main>
 
+    <section id="guideSection" class="card guide-section">
+      <div class="panel-header-row">
+        <h2 class="panel-title">3. Hướng dẫn viên 3D</h2>
+      </div>
+      <div id="guideCanvasWrap" class="guide-canvas" aria-label="Mô hình hướng dẫn viên 3D"></div>
+      <div class="guide-controls">
+        <fieldset>
+          <legend>Trang phục</legend>
+          <label><input type="radio" name="guideOutfit" value="aodai" checked /> Áo dài</label>
+          <label><input type="radio" name="guideOutfit" value="vest" /> Vest</label>
+        </fieldset>
+        <div class="guide-actions" aria-label="Animation hướng dẫn viên">
+          <button class="btn btn-secondary" type="button" data-clip="idle">Đứng</button>
+          <button class="btn btn-secondary" type="button" data-clip="greet">Chào</button>
+          <button class="btn btn-secondary" type="button" data-clip="wave">Vẫy tay</button>
+          <button class="btn btn-secondary" type="button" data-clip="point">Chỉ tay</button>
+        </div>
+      </div>
+      <p id="guideStatus" class="studio-hint" role="status" aria-live="polite">Nhân vật sẽ tải khi bạn cuộn tới đây.</p>
+    </section>
+
     <section id="librarySection" class="card library-section">
       <div class="panel-header-row">
-        <h2 class="panel-title">3. Thư viện hiện vật đã lưu (Local)</h2>
+        <h2 class="panel-title">4. Thư viện hiện vật đã lưu (Local)</h2>
         <button id="refreshLibraryBtn" class="btn btn-small btn-secondary" type="button">Làm mới</button>
       </div>
       <p id="libraryUnavailableMsg" class="library-empty hidden">
@@ -348,5 +369,6 @@
 
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script type="module" src="./app.js?v=queue-manage-1"></script>
+  <script type="module" src="./guide_viewer.js?v=guide-1"></script>
 </body>
 </html>
