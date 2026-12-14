@@ -93,3 +93,64 @@ def resolve_bone_map(src_bones, dst_bones):
 def validate_bone_map(src_bones, dst_bones):
     """Return the required Humanoid names that cannot be mapped."""
     return resolve_bone_map(src_bones, dst_bones)[1]
+
+
+VRM_TPOSE_REST_AXES = {
+    "spine": (0.0, 0.0, 1.0),
+    "chest": (0.0, 0.0, 1.0),
+    "upperChest": (0.0, 0.0, 1.0),
+    "neck": (0.0, 0.0, 1.0),
+    "head": (0.0, 0.0, 1.0),
+    "leftShoulder": (1.0, 0.0, 0.0),
+    "leftUpperArm": (1.0, 0.0, 0.0),
+    "leftLowerArm": (1.0, 0.0, 0.0),
+    "leftHand": (1.0, 0.0, 0.0),
+    "rightShoulder": (-1.0, 0.0, 0.0),
+    "rightUpperArm": (-1.0, 0.0, 0.0),
+    "rightLowerArm": (-1.0, 0.0, 0.0),
+    "rightHand": (-1.0, 0.0, 0.0),
+    "leftUpperLeg": (0.0, 0.0, -1.0),
+    "leftLowerLeg": (0.0, 0.0, -1.0),
+    "leftFoot": (0.0, -1.0, 0.0),
+    "rightUpperLeg": (0.0, 0.0, -1.0),
+    "rightLowerLeg": (0.0, 0.0, -1.0),
+    "rightFoot": (0.0, -1.0, 0.0),
+}
+
+VRM_PARENT_CHAIN = (
+    ("hips", None),
+    ("spine", "hips"),
+    ("chest", "spine"),
+    ("upperChest", "chest"),
+    ("neck", "upperChest"),
+    ("head", "neck"),
+    ("leftShoulder", "upperChest"),
+    ("leftUpperArm", "leftShoulder"),
+    ("leftLowerArm", "leftUpperArm"),
+    ("leftHand", "leftLowerArm"),
+    ("rightShoulder", "upperChest"),
+    ("rightUpperArm", "rightShoulder"),
+    ("rightLowerArm", "rightUpperArm"),
+    ("rightHand", "rightLowerArm"),
+    ("leftUpperLeg", "hips"),
+    ("leftLowerLeg", "leftUpperLeg"),
+    ("leftFoot", "leftLowerLeg"),
+    ("rightUpperLeg", "hips"),
+    ("rightLowerLeg", "rightUpperLeg"),
+    ("rightFoot", "rightLowerLeg"),
+)
+
+
+def parse_motion_specs(specs):
+    """Parses `--motion clip_name=path/to/motion.json` arguments into a dict."""
+    parsed = {}
+    for raw in specs or ():
+        if "=" not in raw:
+            raise ValueError(f"Expected clip=path/to/motion.json, got: {raw!r}")
+        clip, path_str = raw.split("=", 1)
+        clip = clip.strip()
+        path_str = path_str.strip()
+        if not clip or not path_str:
+            raise ValueError(f"Empty clip name or path in --motion: {raw!r}")
+        parsed[clip] = path_str
+    return parsed

@@ -476,3 +476,70 @@ def smpl_pose_to_vrm_quats(
         qz = quat_yup_to_blender_zup((q[1], q[2], q[3], q[0]))
         rotations[vrm_bone] = [round(c, 6) for c in qz]
     return rotations
+
+
+JOINT_MAX_ANGLE_DEG: Dict[str, float] = {
+    "spine": 35.0,
+    "chest": 35.0,
+    "upperChest": 25.0,
+    "neck": 50.0,
+    "head": 60.0,
+    "leftShoulder": 35.0,
+    "rightShoulder": 35.0,
+    "leftUpperArm": 135.0,
+    "rightUpperArm": 135.0,
+    "leftLowerArm": 145.0,
+    "rightLowerArm": 145.0,
+    "leftHand": 65.0,
+    "rightHand": 65.0,
+    "leftUpperLeg": 115.0,
+    "rightUpperLeg": 115.0,
+    "leftLowerLeg": 145.0,
+    "rightLowerLeg": 145.0,
+    "leftFoot": 50.0,
+    "rightFoot": 50.0,
+}
+
+_FINGER_KEYWORDS = ("Thumb", "Index", "Middle", "Ring", "Little")
+
+
+def clamp_quat_angle(q: Sequence[float], max_deg: float) -> QuatWXYZ:
+    """Clamps a quaternion's shortest geodesic rotation angle from identity to `max_deg`."""
+    w, x, y, z = quat_normalize(q)
+    if not (math.isfinite(w) and math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+        return (1.0, 0.0, 0.0, 0.0)
+    if w < 0.0:
+        w, x, y, z = -w, -x, -y, -z
+    angle = 2.0 * math.acos(max(-1.0, min(1.0, w)))
+    max_rad = math.radians(max(0.0, float(max_deg)))
+    if angle <= max_rad or angle <= 1e-8:
+        return (w, x, y, z)
+    sin_half = math.sqrt(max(0.0, 1.0 - w * w))
+    if sin_half <= 1e-8:
+        return (1.0, 0.0, 0.0, 0.0)
+    new_half = 0.5 * max_rad
+    scale = math.sin(new_half) / sin_half
+    return quat_normalize((math.cos(new_half), x * scale, y * scale, z * scale))
+
+
+def sanitize_motion_frames(
+    frames: List[Dict[str, Any]],
+    *,
+    drop_fingers: bool = True,
+    enforce_limits: bool = True,
+) -> List[Dict[str, Any]]:
+    """Strips noisy finger rotations (optional) and enforces biological joint angle limits."""
+    sanitized: List[Dict[str, Any]] = []
+    for frame in frames:
+        clean_rots: Dict[str, List[float]] = {}
+        for bone, raw_q in frame.get("rotations", {}).items():
+            if drop_fingers and any(kw in bone for kw in _FINGER_KEYWORDS):
+                continue
+            q = quat_normalize(raw_q)
+            if enforce_limits and bone in JOINT_MAX_ANGLE_DEG:
+                q = clamp_quat_angle(q, JOINT_MAX_ANGLE_DEG[bone])
+            clean_rots[bone] = [round(c, 6) for c in q]
+        next_frame = dict(frame)
+        next_frame["rotations"] = clean_rots
+        sanitized.append(next_frame)
+    return sanitized

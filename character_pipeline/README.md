@@ -114,3 +114,11 @@ không có clip phù hợp, pipeline tự tạo các action CC0 trong
 - Chạy `python web_app/local_app.py`, cuộn tới “Hướng dẫn viên 3D”, rồi chọn Áo dài/Vest hoặc bấm một trong bốn nút animation.
 - Unity: cài UniVRM, kéo `guide.vrm` vào Assets và dùng prefab được import; VRM chứa mapping Humanoid. Với `guide_nodraco.glb`, dùng glTFast để import mesh/skinning/animation. Dùng VRM khi cần Avatar Humanoid trực tiếp.
 - Khi tự đổi outfit trong Unity, bật một trong `Outfit_vest`/`Outfit_aodai` và ẩn `Body_covered`.
+
+### Hướng 2 — Nạp chuyển động thật từ video (`colab_gvhmr_guide.ipynb` + `--motion`)
+
+Để giữ nguyên nhân vật thay đồ (`Outfit_vest`, `Outfit_aodai`) nhưng thay chuyển động cứng bằng clip quay từ người thật:
+
+- Mở `character_pipeline/colab_gvhmr_guide.ipynb` trên Google Colab (chạy tuần tự Cell 1 -> Cell 5):
+  - Mặc định chạy `extract_motion.py --backend mediapipe` đã bật **khóa góc khớp sinh học** và mặc định giữ bàn tay tự nhiên (`sanitize_motion_frames`).
+  - Hoặc bật `USE_GVHMR = True` (khi đã đặt `SMPLX_NEUTRAL.npz` và `SMPL_NEUTRAL.pkl` vào `/content/GVHMR/inputs/checkpoints/body_models/`) để tách dáng 3D bằng **GVHMR** rồi nạp trực tiếp qua `--motion <clip>=actor_motion.json` vào `retarget_guide_animations.py`.

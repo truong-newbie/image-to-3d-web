@@ -14,13 +14,20 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from character_pipeline.guide_bone_map import resolve_bone_map  # noqa: E402
+from character_pipeline.guide_bone_map import (  # noqa: E402
+    HUMANOID_TO_GUIDE,
+    VRM_PARENT_CHAIN,
+    VRM_TPOSE_REST_AXES,
+    parse_motion_specs,
+    resolve_bone_map,
+)
 from character_pipeline.procedural_gestures import gesture_keys  # noqa: E402
+from character_pipeline.schema import validate_motion_payload  # noqa: E402
 
 
 ALIASES = {
     "idle": ("idle",),
-    "greet": ("greet", "bow", "salute", "hello"),
+    "greet": ("greet", "bow", "salute", "hello", "talk"),
     "wave": ("wave", "hello"),
     "point": ("point", "interact", "gesture"),
 }
@@ -128,6 +135,84 @@ def _procedural_action(rig, name):
     action["source"] = "procedural"
     action["frames"] = gesture["frames"]
     action["loop"] = gesture["loop"]
+    return action
+
+
+def _motion_json_action(rig, name, motion_path, target_fps=30):
+    """Retargets a validated VRM motion.json clip (GVHMR or MediaPipe) onto GuideArmature."""
+    payload = json.loads(Path(motion_path).read_text(encoding="utf-8"))
+    validate_motion_payload(payload)
+    frames = payload["frames"]
+    src_fps = float(payload.get("fps") or target_fps)
+    backend = str(payload.get("backend", "mocap"))
+
+    action = bpy.data.actions.new(name)
+    rig.animation_data_create().action = action
+    for pb in rig.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+
+    rig_bones = set(rig.data.bones.keys())
+    previous_quats = {}
+    max_frame = 1
+
+    for idx, frame_data in enumerate(frames):
+        frame_num = max(1, int(round(idx * (target_fps / max(1e-3, src_fps)))) + 1)
+        max_frame = max(max_frame, frame_num)
+        rots = frame_data.get("rotations", {})
+
+        vrm_global_q = {}
+        for vrm_bone, vrm_parent in VRM_PARENT_CHAIN:
+            parent_q = (
+                vrm_global_q.get(vrm_parent, Quaternion((1.0, 0.0, 0.0, 0.0)))
+                if vrm_parent
+                else Quaternion((1.0, 0.0, 0.0, 0.0))
+            )
+            local_raw = rots.get(vrm_bone)
+            vrm_global_q[vrm_bone] = (parent_q @ Quaternion(local_raw).normalized()) if local_raw else parent_q
+
+        arm_posed_global = {}
+        for vrm_bone, _ in VRM_PARENT_CHAIN:
+            guide_bone = HUMANOID_TO_GUIDE.get(vrm_bone)
+            if not guide_bone or guide_bone not in rig_bones:
+                continue
+            pb = rig.pose.bones[guide_bone]
+            rest_global = pb.bone.matrix_local.to_3x3().to_quaternion()
+
+            if vrm_bone in rots and backend != "gvhmr" and vrm_bone in VRM_TPOSE_REST_AXES:
+                tpose_axis = Vector(VRM_TPOSE_REST_AXES[vrm_bone]).normalized()
+                desired_dir = (vrm_global_q[vrm_bone] @ tpose_axis).normalized()
+                rest_dir = (rest_global @ Vector((0.0, 1.0, 0.0))).normalized()
+                desired_global = rest_dir.rotation_difference(desired_dir) @ rest_global
+            elif vrm_bone in rots:
+                desired_global = Quaternion(rots[vrm_bone]).normalized() @ rest_global
+            else:
+                desired_global = rest_global
+
+            if pb.parent is not None:
+                parent_rest = pb.parent.bone.matrix_local.to_3x3().to_quaternion()
+                parent_posed = arm_posed_global.get(pb.parent.name, parent_rest)
+                rel_rest = parent_rest.inverted() @ rest_global
+                q_local = (parent_posed @ rel_rest).inverted() @ desired_global
+                arm_posed_global[pb.name] = parent_posed @ rel_rest @ q_local
+            else:
+                q_local = rest_global.inverted() @ desired_global
+                arm_posed_global[pb.name] = desired_global
+
+            q_local = q_local.normalized()
+            prev = previous_quats.get(guide_bone)
+            if prev is not None and q_local.dot(prev) < 0.0:
+                q_local = Quaternion(tuple(-c for c in q_local))
+            previous_quats[guide_bone] = q_local.copy()
+            pb.rotation_quaternion = q_local
+            pb.keyframe_insert(data_path="rotation_quaternion", frame=frame_num, group=guide_bone)
+
+    for curve in action.fcurves:
+        for kf in curve.keyframe_points:
+            kf.interpolation = "BEZIER"
+    action["source"] = f"motion:{backend}"
+    action["frames"] = max_frame
+    action["loop"] = False
     return action
 
 
@@ -242,7 +327,7 @@ def _import_retarget_file(path, name, target_rig, keep_objects, action_names):
     return result
 
 
-def build(input_blend, output_blend, ual_file=None, render_previews=True):
+def build(input_blend, output_blend, ual_file=None, motion_specs=None, render_previews=True):
     bpy.ops.wm.open_mainfile(filepath=str(input_blend))
     rig = bpy.data.objects.get("GuideArmature")
     if rig is None or rig.type != "ARMATURE":
@@ -250,7 +335,9 @@ def build(input_blend, output_blend, ual_file=None, render_previews=True):
     scene = bpy.context.scene
     scene.render.fps = 30
     out = Path(output_blend)
+    motion_map = parse_motion_specs(motion_specs)
     ual_paths = _ual_files(ual_file, out.parent / "ual_extracted")
+    in_place_ual = [path for path in ual_paths if "_rm" not in path.stem.lower()] or ual_paths
     action_names = set()
     if ual_file and not ual_paths:
         print(f"No GLB/FBX animation files found in UAL input: {ual_file}")
@@ -259,17 +346,20 @@ def build(input_blend, output_blend, ual_file=None, render_previews=True):
     report = {}
     for name in ("idle", "greet", "wave", "point"):
         action = None
-        candidates = [
-            path for path in ual_paths
-            if any(alias in path.stem.lower() for alias in ALIASES[name])
-        ]
-        if not candidates and len(ual_paths) == 1:
-            candidates = ual_paths
-        keep_objects = set(bpy.data.objects)
-        for candidate in candidates:
-            action = _import_retarget_file(candidate, name, rig, keep_objects, action_names)
-            if action:
-                break
+        if name in motion_map:
+            action = _motion_json_action(rig, name, motion_map[name], target_fps=30)
+        if action is None:
+            candidates = [
+                path for path in in_place_ual
+                if any(alias in path.stem.lower() for alias in ALIASES[name])
+            ]
+            if not candidates:
+                candidates = in_place_ual
+            keep_objects = set(bpy.data.objects)
+            for candidate in candidates:
+                action = _import_retarget_file(candidate, name, rig, keep_objects, action_names)
+                if action:
+                    break
         if action is None:
             action = _procedural_action(rig, name)
         actions[name] = action
@@ -304,10 +394,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--in", dest="input_blend", required=True, type=Path)
     parser.add_argument("--ual", type=Path)
+    parser.add_argument(
+        "--motion",
+        action="append",
+        default=[],
+        help="Optional clip=path/to/motion.json from extract_motion.py (GVHMR or MediaPipe).",
+    )
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--skip-previews", action="store_true", help="Skip slow headless renders")
     args = parser.parse_args(argv)
-    build(args.input_blend, args.out, args.ual, render_previews=not args.skip_previews)
+    build(args.input_blend, args.out, args.ual, motion_specs=args.motion, render_previews=not args.skip_previews)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ from character_pipeline.motion_math import (
     audio_wav_to_mouth_weights,
     landmarks_to_vrm_quats,
     mp_world_to_zup,
+    sanitize_motion_frames,
     smooth_motion_frames,
     smpl_pose_to_vrm_quats,
     vec_yup_to_blender_zup,
@@ -65,6 +66,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--gvhmr-result",
         default=None,
         help="Optional precomputed GVHMR .pt/.npz/--json pose dump containing body_pose & global_orient.",
+    )
+    parser.add_argument(
+        "--keep-fingers",
+        action="store_true",
+        help="Keep noisy finger bone rotations instead of keeping hands in natural relaxed pose.",
+    )
+    parser.add_argument(
+        "--no-joint-limits",
+        action="store_true",
+        help="Disable anatomical quaternion angle clamping on extracted body joints.",
     )
     return parser
 
@@ -285,6 +296,11 @@ def main(argv: List[str] | None = None) -> int:
             _apply_wav_lipsync(frames, wav_path, fps=fps)
 
     smoothed = smooth_motion_frames(frames, fps=fps)
+    smoothed = sanitize_motion_frames(
+        smoothed,
+        drop_fingers=not args.keep_fingers,
+        enforce_limits=not args.no_joint_limits,
+    )
     payload: Dict[str, Any] = {
         "schema_version": "1.0",
         "backend": args.backend,

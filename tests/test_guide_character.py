@@ -6,6 +6,7 @@ from pathlib import Path
 from character_pipeline.guide_bone_map import (
     HUMANOID_TO_GUIDE,
     REQUIRED_HUMANOID,
+    parse_motion_specs,
     validate_bone_map,
 )
 from character_pipeline.guide_checks import (
@@ -36,6 +37,24 @@ class GuideBoneMapTests(unittest.TestCase):
         dst = list(HUMANOID_TO_GUIDE.values())
         self.assertEqual(validate_bone_map(src, dst), [])
         self.assertEqual(validate_bone_map(src[:-1], dst), ["rightFoot"])
+
+    def test_parse_motion_specs_and_validation(self):
+        parsed = parse_motion_specs(["wave=outputs/wave.json", "greet=outputs/greet.json"])
+        self.assertEqual(parsed, {"wave": "outputs/wave.json", "greet": "outputs/greet.json"})
+        with self.assertRaises(ValueError):
+            parse_motion_specs(["invalid_missing_equals"])
+
+    def test_colab_gvhmr_guide_notebook_valid_json(self):
+        nb_path = Path("character_pipeline/colab_gvhmr_guide.ipynb")
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+        self.assertEqual(nb.get("nbformat"), 4)
+        code_cells = [c for c in nb.get("cells", []) if c.get("cell_type") == "code"]
+        self.assertEqual(len(code_cells), 5)
+        joined = "\n".join("".join(c.get("source", [])) for c in code_cells)
+        self.assertIn("extract_motion.py", joined)
+        self.assertIn("retarget_guide_animations.py", joined)
+        self.assertIn("--motion", joined)
+        self.assertIn("validate_guide.py", joined)
 
 
 class GuideGestureTests(unittest.TestCase):

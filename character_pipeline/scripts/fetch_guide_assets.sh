@@ -6,17 +6,26 @@ DOWNLOADS="$ROOT/character_pipeline/assets/guide/downloads"
 mkdir -p "$DOWNLOADS"
 
 fetch() {
-  local url="$1" out="$2"
+  local url="$1" out="$2" fallback="${3:-}"
   if [ ! -s "$out" ]; then
     echo "Downloading $(basename "$out")"
-    curl --fail --location --retry 3 --output "$out" "$url"
+    if ! curl --fail --location --retry 3 --output "$out" "$url"; then
+      if [ -n "$fallback" ]; then
+        echo "Primary failed, trying mirror $(basename "$out")"
+        curl --fail --location --retry 3 --output "$out" "$fallback"
+      else
+        return 1
+      fi
+    fi
   fi
 }
 
 fetch "${MAKEHUMAN_SYSTEM_ASSETS_URL:-https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip}" \
-  "$DOWNLOADS/makehuman_system_assets_cc0.zip"
+  "$DOWNLOADS/makehuman_system_assets_cc0.zip" \
+  "https://files2.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip"
 fetch "${MAKEHUMAN_DRESS01_URL:-https://files.makehumancommunity.org/asset_packs/dress01/dress01_cc0.zip}" \
-  "$DOWNLOADS/dress01_cc0.zip"
+  "$DOWNLOADS/dress01_cc0.zip" \
+  "https://files2.makehumancommunity.org/asset_packs/dress01/dress01_cc0.zip"
 
 # The free UAL is distributed through Quaternius' itch.io download endpoint.
 # If itch.io changes the endpoint, download the free Standard ZIP from the

@@ -10,6 +10,7 @@ from character_pipeline.bvh_writer import payload_to_bvh_text, write_bvh
 from character_pipeline.motion_math import (
     OneEuroFilter,
     audio_wav_to_mouth_weights,
+    clamp_quat_angle,
     landmarks_to_vrm_quats,
     mp_world_to_zup,
     quat_from_vectors,
@@ -20,6 +21,7 @@ from character_pipeline.motion_math import (
     quat_yup_to_blender_zup,
     quat_zup_to_yup,
     rodrigues_to_quat,
+    sanitize_motion_frames,
     smooth_motion_frames,
     smpl_pose_to_vrm_quats,
     vec_yup_to_blender_zup,
@@ -128,6 +130,28 @@ class CharacterMotionMathTests(unittest.TestCase):
         noisy = [0.05 if i % 2 == 0 else -0.05 for i in range(20)]
         filtered = [flt.filter(v, dt=1.0 / 30.0) for v in noisy]
         self.assertLess(max(abs(v) for v in filtered[-5:]), 0.025)
+
+    def test_clamp_quat_angle_and_sanitize_motion_frames(self) -> None:
+        # 170-deg rotation on neck (max 50 deg) should clamp down to <= 50 deg
+        half = math.radians(85.0)
+        q_extreme = (math.cos(half), math.sin(half), 0.0, 0.0)
+        q_clamped = clamp_quat_angle(q_extreme, 50.0)
+        angle_deg = math.degrees(2.0 * math.acos(max(-1.0, min(1.0, q_clamped[0]))))
+        self.assertAlmostEqual(angle_deg, 50.0, places=3)
+
+        frames = [
+            {
+                "frame_index": 0,
+                "rotations": {
+                    "neck": list(q_extreme),
+                    "leftIndexProximal": [0.9, 0.2, 0.0, 0.0],
+                },
+            }
+        ]
+        cleaned = sanitize_motion_frames(frames, drop_fingers=True, enforce_limits=True)
+        self.assertNotIn("leftIndexProximal", cleaned[0]["rotations"])
+        neck_deg = math.degrees(2.0 * math.acos(max(-1.0, min(1.0, cleaned[0]["rotations"]["neck"][0]))))
+        self.assertLessEqual(neck_deg, 50.05)
 
     def test_smooth_motion_frames_handles_hemisphere_flip(self) -> None:
         frames = [
