@@ -26,10 +26,10 @@ from character_pipeline.schema import validate_motion_payload  # noqa: E402
 
 
 ALIASES = {
-    "idle": ("idle",),
-    "greet": ("greet", "bow", "salute", "hello", "talk"),
-    "wave": ("wave", "hello"),
-    "point": ("point", "interact", "gesture"),
+    "idle": ("idle_loop", "idle"),
+    "greet": ("idle_talking", "talk", "greet", "bow", "salute", "hello"),
+    "wave": ("wave", "hello", "walk_formal", "walk_loop"),
+    "point": ("interact", "point", "gesture"),
 }
 
 
@@ -260,6 +260,21 @@ def _render_previews(rig, actions, output_dir):
                 bpy.ops.render.render(write_still=True)
             except Exception as exc:
                 print(f"Preview render failed for {name}: {exc}")
+        vest = bpy.data.objects.get("Outfit_vest")
+        aodai = bpy.data.objects.get("Outfit_aodai")
+        if vest and aodai and "idle" in actions:
+            vest_prev, aodai_prev = vest.hide_render, aodai.hide_render
+            vest.hide_render = True
+            aodai.hide_render = False
+            rig.animation_data.action = actions["idle"]
+            scene.frame_set(int(sum(actions["idle"].frame_range) / 2))
+            bpy.context.view_layer.update()
+            scene.render.filepath = str(output_dir / "preview_aodai.png")
+            try:
+                bpy.ops.render.render(write_still=True)
+            except Exception as exc:
+                print(f"Preview render failed for aodai: {exc}")
+            vest.hide_render, aodai.hide_render = vest_prev, aodai_prev
     finally:
         for obj, prev_state in hidden_prev:
             obj.hide_render = prev_state

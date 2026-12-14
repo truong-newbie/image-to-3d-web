@@ -53,6 +53,19 @@ def _find_asset(user_data, asset_type, stem):
     return candidates[0]
 
 
+def _find_optional_asset(user_data, asset_type, stems):
+    asset_type = asset_type.casefold()
+    all_mhclo = [
+        path for path in Path(user_data).rglob("*.mhclo")
+        if any(part.casefold() == asset_type for part in path.parts)
+    ]
+    for stem in stems:
+        for path in all_mhclo:
+            if stem.casefold() in path.stem.casefold():
+                return path
+    return None
+
+
 def _asset_license(asset_path):
     values = {}
     for line in Path(asset_path).read_text(encoding="utf-8", errors="replace").splitlines()[:40]:
@@ -84,7 +97,7 @@ def _set_color(obj, rgba, clear_image_links=False):
                         if link.to_node == node and link.to_socket.name == "Base Color":
                             material.node_tree.links.remove(link)
                 node.inputs["Base Color"].default_value = rgba
-                node.inputs["Roughness"].default_value = 0.65
+                node.inputs["Roughness"].default_value = 0.55 if "Body" in obj.name else 0.65
 
 
 def _offset_surface(obj, strength=0.003):
@@ -238,27 +251,39 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
     vest = HumanService.add_mhclo_asset(str(vest_path), body, asset_type="Clothes", subdiv_levels=0, interpolate_weights=True)
     aodai = HumanService.add_mhclo_asset(str(aodai_path), body, asset_type="Clothes", subdiv_levels=0, interpolate_weights=True)
     vest.name, aodai.name = "Outfit_vest", "Outfit_aodai"
-    _offset_surface(hair, strength=0.003)
-    _set_color(hair, (0.06, 0.05, 0.05, 1.0), clear_image_links=False)
-    _set_color(vest, (0.06, 0.12, 0.24, 1.0), clear_image_links=False)
-    _set_color(aodai, (0.68, 0.045, 0.08, 1.0), clear_image_links=True)
-    _decimate_to(vest, 6000)
-    _decimate_to(aodai, 6000)
+    shoes_path = _find_optional_asset(user_data, "clothes", ("shoes02", "shoes01", "shoe", "boot"))
+    shoes = None
+    if shoes_path is not None:
+        asset_licenses[str(shoes_path)] = _asset_license(shoes_path)
+        shoes = HumanService.add_mhclo_asset(str(shoes_path), body, asset_type="Clothes", subdiv_levels=0, interpolate_weights=True)
+        shoes.name = "Shoes"
+        _set_color(shoes, (0.04, 0.035, 0.035, 1.0), clear_image_links=True)
+        _decimate_to(shoes, 1800)
 
-    _set_color(body, (0.76, 0.56, 0.43, 1.0), clear_image_links=True)
+    _offset_surface(hair, strength=0.006)
+    _set_color(hair, (0.03, 0.025, 0.025, 1.0), clear_image_links=True)
+    _set_color(vest, (0.06, 0.12, 0.24, 1.0), clear_image_links=False)
+    _set_color(aodai, (0.62, 0.04, 0.07, 1.0), clear_image_links=True)
+    _decimate_to(vest, 8000)
+    _decimate_to(aodai, 8000)
+
+    _set_color(body, (0.46, 0.26, 0.17, 1.0), clear_image_links=True)
     covered = _covered_body_vertices(body, [vest, aodai])
     split = _split_body(body, covered)
-    _decimate_to(split["Body_core"], 7000)
-    _decimate_to(split["Body_covered"], 7000)
+    _decimate_to(split["Body_core"], 8500)
+    _decimate_to(split["Body_covered"], 4500)
     _decimate_to(hair, 2500)
-    _decimate_to(eyes, 1000)
-    _decimate_to(eyebrows, 500)
+    _decimate_to(eyes, 800)
+    _decimate_to(eyebrows, 400)
 
     bones = list(rig.data.bones)
     missing = sorted(set(HUMANOID_TO_GUIDE.values()) - {bone.name for bone in bones})
     if missing:
         raise RuntimeError(f"game_engine rig is missing required guide bones: {missing}")
-    for obj in (split["Body_core"], split["Body_covered"], vest, aodai, hair, eyebrows, eyes):
+    exported_objs = [split["Body_core"], split["Body_covered"], vest, aodai, hair, eyebrows, eyes]
+    if shoes is not None:
+        exported_objs.append(shoes)
+    for obj in exported_objs:
         obj.data.name = obj.name
         armature_modifiers = [modifier for modifier in obj.modifiers if modifier.type == "ARMATURE"]
         bound = any(modifier.object == rig for modifier in armature_modifiers)
@@ -276,7 +301,7 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
     (out_dir / "guide_bones.json").write_text(json.dumps([bone.name for bone in bones], indent=2), encoding="utf-8")
     mesh_report = {
         obj.name: _mesh_triangles(obj)
-        for obj in (split["Body_core"], split["Body_covered"], vest, aodai, hair, eyebrows, eyes)
+        for obj in exported_objs
     }
     total = sum(mesh_report.values())
     if total > 30000:

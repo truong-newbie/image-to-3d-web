@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import {
@@ -29,13 +30,38 @@ class GuideViewer {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.host.replaceChildren(this.renderer.domElement);
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x71809a, 2.1));
-    const key = new THREE.DirectionalLight(0xffffff, 2.6);
-    key.position.set(3, 5, 4);
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x71809a, 1.1));
+    const key = new THREE.DirectionalLight(0xfff8ee, 2.2);
+    key.position.set(2.5, 4.5, 3.5);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.bias = -0.0005;
     this.scene.add(key);
+    const rim = new THREE.DirectionalLight(0xdbeafe, 0.9);
+    rim.position.set(-2.5, 2.5, -3.0);
+    this.scene.add(rim);
+
+    this.pointerOffset = { x: 0, y: 0 };
+    this.host.addEventListener("pointermove", (event) => {
+      const rect = this.host.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      this.pointerOffset.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerOffset.y = ((event.clientY - rect.top) / rect.height) * 2 - 1;
+    });
+    this.host.addEventListener("pointerleave", () => {
+      this.pointerOffset = { x: 0, y: 0 };
+    });
+    this.headBone = null;
+    this.eyesMesh = null;
+    this.nextBlinkAt = 3.2;
+    this.elapsedTime = 0;
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(0, 0.9, 0);
     this.controls.enableDamping = true;
@@ -79,9 +105,23 @@ class GuideViewer {
         this.scene.add(gltf.scene);
         this.meshNames = [];
         gltf.scene.traverse((object) => {
-          if (object.isMesh || object.isSkinnedMesh) this.meshNames.push(object.name);
+          if (object.isMesh || object.isSkinnedMesh) {
+            this.meshNames.push(object.name);
+            object.castShadow = true;
+            object.receiveShadow = true;
+            if (object.name === "Eyes") this.eyesMesh = object;
+          }
+          if (object.isBone && object.name === "head") this.headBone = object;
         });
         const bounds = new THREE.Box3().setFromObject(gltf.scene);
+        const floor = new THREE.Mesh(
+          new THREE.CircleGeometry(1.4, 48),
+          new THREE.ShadowMaterial({ opacity: 0.22 }),
+        );
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = bounds.min.y;
+        floor.receiveShadow = true;
+        this.scene.add(floor);
         const size = bounds.getSize(new THREE.Vector3());
         const center = bounds.getCenter(new THREE.Vector3());
         this.controls.target.copy(center);
@@ -165,7 +205,21 @@ class GuideViewer {
       if (!this.running) return;
       requestAnimationFrame(render);
       const delta = Math.min(this.clock.getDelta(), 0.05);
+      this.elapsedTime += delta;
       this.mixer?.update(delta);
+      if (this.headBone) {
+        this.headBone.rotation.y += THREE.MathUtils.clamp(this.pointerOffset.x * 0.16, -0.2, 0.2);
+        this.headBone.rotation.x += THREE.MathUtils.clamp(this.pointerOffset.y * 0.08, -0.1, 0.1);
+      }
+      if (this.eyesMesh) {
+        const blinkWindow = this.elapsedTime - this.nextBlinkAt;
+        if (blinkWindow >= 0 && blinkWindow < 0.14) {
+          this.eyesMesh.scale.y = 0.15;
+        } else {
+          this.eyesMesh.scale.y = 1.0;
+          if (blinkWindow >= 0.14) this.nextBlinkAt = this.elapsedTime + 3.0 + Math.random() * 2.5;
+        }
+      }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
     };

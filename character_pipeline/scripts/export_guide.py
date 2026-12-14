@@ -25,6 +25,9 @@ def _select_guide():
     missing = sorted(name for name, obj in zip(names, objects) if obj is None)
     if missing:
         raise RuntimeError(f"Missing guide objects: {missing}")
+    shoes = bpy.data.objects.get("Shoes")
+    if shoes is not None:
+        objects.append(shoes)
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objects:
         obj.select_set(True)
