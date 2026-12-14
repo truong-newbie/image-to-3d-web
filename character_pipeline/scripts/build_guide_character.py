@@ -187,19 +187,30 @@ def _bone_covered_vertices(body):
     return covered
 
 
-def _hidden_by_masks(body):
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    evaluated = body.evaluated_get(depsgraph)
-    mesh = evaluated.to_mesh()
-    try:
-        kept_coords = {(round(v.co.x, 5), round(v.co.y, 5), round(v.co.z, 5)) for v in mesh.vertices}
-    finally:
-        evaluated.to_mesh_clear()
-    return {
-        v.index
-        for v in body.data.vertices
-        if (round(v.co.x, 5), round(v.co.y, 5), round(v.co.z, 5)) not in kept_coords
-    }
+def _hidden_by_masks(body, mask_names):
+    group_indices = {group.name: group.index for group in body.vertex_groups}
+    hidden = set()
+    for mod in body.modifiers:
+        if mod.type != "MASK" or mod.name not in mask_names:
+            continue
+        if getattr(mod, "mode", "VERTEX_GROUP") != "VERTEX_GROUP" or not mod.vertex_group:
+            continue
+        vg_idx = group_indices.get(mod.vertex_group)
+        if vg_idx is None:
+            continue
+        invert = bool(getattr(mod, "invert_vertex_group", False))
+        threshold = float(getattr(mod, "threshold", 0.0))
+        mod_hidden = set()
+        for vertex in body.data.vertices:
+            weight = next((g.weight for g in vertex.groups if g.group == vg_idx), 0.0)
+            visible = weight > threshold
+            if invert:
+                visible = not visible
+            if not visible:
+                mod_hidden.add(vertex.index)
+        if len(mod_hidden) < len(body.data.vertices) * 0.65:
+            hidden.update(mod_hidden)
+    return hidden
 
 
 def _split_body(body, covered_vertices, hidden_vertices=None):
@@ -315,10 +326,7 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
 
     _set_color(body, (0.46, 0.26, 0.17, 1.0), clear_image_links=True)
     # Remove only outfit-added MASK modifiers first, evaluate MPFB2's Hide helpers mask, then remove it too.
-    for mod in list(body.modifiers):
-        if mod.type == "MASK" and mod.name not in initial_mask_names:
-            body.modifiers.remove(mod)
-    hidden_helpers = _hidden_by_masks(body)
+    hidden_helpers = _hidden_by_masks(body, initial_mask_names)
     for mod in list(body.modifiers):
         if mod.type == "MASK":
             body.modifiers.remove(mod)
