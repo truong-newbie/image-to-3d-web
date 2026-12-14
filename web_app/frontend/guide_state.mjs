@@ -1,7 +1,30 @@
+export const CHARACTERS = Object.freeze({
+  female: Object.freeze({
+    label: "Nữ (Mẫu)",
+    glb: "./assets/guide/guide_female.glb",
+    fallbackGlb: "./assets/guide/guide.glb",
+  }),
+  male: Object.freeze({
+    label: "Nam (Mẫu)",
+    glb: "./assets/guide/guide_male.glb",
+    fallbackGlb: "./assets/guide/guide.glb",
+  }),
+});
+
 export const OUTFITS = Object.freeze({
+  original: "Outfit_top",
   aodai: "Outfit_aodai",
   vest: "Outfit_vest",
 });
+
+export function presetOutfitTexturesFor(gender, outfitKey) {
+  const safeGender = gender === "male" ? "male" : "female";
+  if (outfitKey !== "vest" && outfitKey !== "aodai") return null;
+  return {
+    top: `./assets/guide/outfits/${safeGender}_${outfitKey}_top.png`,
+    bottom: `./assets/guide/outfits/${safeGender}_${outfitKey}_bottom.png`,
+  };
+}
 
 export const CLIPS = Object.freeze(["idle", "greet", "wave", "point"]);
 
@@ -32,11 +55,15 @@ export function visibilityFor(outfitKey, meshNames) {
   }
   const names = new Set(meshNames);
   const visible = {};
-  const selectedMesh = OUTFITS[outfitKey];
+  const hasLegacySplit = names.has("Outfit_vest") && names.has("Outfit_aodai");
+  const selectedMesh = outfitKey === "original" ? "Outfit_vest" : OUTFITS[outfitKey];
   for (const name of names) {
     if (name === "Body_covered") visible[name] = false;
-    else if (Object.values(OUTFITS).includes(name)) visible[name] = name === selectedMesh;
-    else visible[name] = true;
+    else if (hasLegacySplit && (name === "Outfit_vest" || name === "Outfit_aodai")) {
+      visible[name] = name === selectedMesh;
+    } else {
+      visible[name] = true;
+    }
   }
   return visible;
 }

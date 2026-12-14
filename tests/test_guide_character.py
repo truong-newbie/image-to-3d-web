@@ -3,6 +3,8 @@ import struct
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 from character_pipeline.autorig_math import (
     GUIDE_BONE_PARENTS,
     REGION_BONES,
@@ -14,9 +16,11 @@ from character_pipeline.autorig_math import (
 from character_pipeline.guide_bone_map import (
     HUMANOID_TO_GUIDE,
     REQUIRED_HUMANOID,
+    VROID_TO_GUIDE,
     parse_motion_specs,
     validate_bone_map,
 )
+from character_pipeline.scripts.vroid_outfit_textures import recolor_garment_rgba
 from character_pipeline.guide_checks import (
     JSON_CHUNK,
     MAX_GLB_BYTES,
@@ -198,6 +202,28 @@ class AutorigMathTests(unittest.TestCase):
         root = Path("character_pipeline/assets/templates")
         for name in ("male_apose.png", "female_apose.png", "sample_aodai_garment.png"):
             self.assertTrue((root / name).is_file(), f"Missing template: {name}")
+
+
+class VroidGuideTests(unittest.TestCase):
+    def test_vroid_bone_map_covers_all_50_humanoid_bones(self):
+        self.assertEqual(len(VROID_TO_GUIDE), 50)
+        self.assertEqual(set(VROID_TO_GUIDE.values()), set(HUMANOID_TO_GUIDE.values()))
+        self.assertEqual(VROID_TO_GUIDE["J_Bip_C_Hips"], "pelvis")
+        self.assertEqual(VROID_TO_GUIDE["J_Bip_L_Little1"], "pinky_01_l")
+
+    def test_recolor_garment_rgba_preserves_alpha_and_generates_presets(self):
+        sample = np.full((64, 64, 4), 200, dtype=np.uint8)
+        sample[:10, :, 3] = 0
+        vest = recolor_garment_rgba(sample, part="top", style="vest", gender="female")
+        aodai = recolor_garment_rgba(sample, part="top", style="aodai", gender="male")
+        self.assertEqual(vest.shape, (64, 64, 4))
+        self.assertTrue(np.all(vest[:10, :, 3] == 0))
+        self.assertTrue(int(aodai[40, 10, 0]) > int(aodai[40, 10, 2]))
+        outfits_dir = Path("web_app/frontend/assets/guide/outfits")
+        for g in ("female", "male"):
+            for style in ("vest", "aodai"):
+                for part in ("top", "bottom"):
+                    self.assertTrue((outfits_dir / f"{g}_{style}_{part}.png").is_file())
 
 
 if __name__ == "__main__":

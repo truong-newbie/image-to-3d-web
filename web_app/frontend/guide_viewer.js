@@ -4,6 +4,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import {
+  CHARACTERS,
   CLIP_CATALOG,
   CLIP_GROUPS,
   OUTFITS,
@@ -12,6 +13,7 @@ import {
   clampTextureRepeat,
   computeCropRect,
   nextClipAfter,
+  presetOutfitTexturesFor,
   removePlaylistAt,
   validateClips,
   visibilityFor,
@@ -38,6 +40,9 @@ class GuideViewer {
     this.meshNames = [];
     this.actions = new Map();
     this.originalMaterials = new Map();
+    this.presetTextures = [];
+    this.activeGender = "female";
+    this.blinkTarget = null;
     this.customTexture = null;
     this.customTextureImage = null;
     this.modelRoot = null;
@@ -111,6 +116,12 @@ class GuideViewer {
   }
 
   _bindControls() {
+    this.section.querySelectorAll('input[name="guideCharacter"]').forEach((input) => {
+      input.addEventListener("change", () => {
+        this.loadCharacter(input.value);
+      });
+    });
+
     this.section.querySelectorAll('input[name="guideOutfit"]').forEach((input) => {
       input.addEventListener("change", () => {
         this.setOutfit(input.value);
@@ -191,19 +202,83 @@ class GuideViewer {
   }
 
   _activeOutfitKey() {
-    return this.section.querySelector('input[name="guideOutfit"]:checked')?.value ?? "aodai";
+    return this.section.querySelector('input[name="guideOutfit"]:checked')?.value ?? "original";
+  }
+
+  _activeGenderKey() {
+    return this.section.querySelector('input[name="guideCharacter"]:checked')?.value ?? "female";
+  }
+
+  _isVroidSplitModel() {
+    return this.meshNames.includes("Outfit_top") || this.meshNames.includes("Outfit_bottom");
   }
 
   _activeGarmentMeshes() {
     const key = this._activeOutfitKey();
     const targetName = OUTFITS[key];
+    const isVroid = this._isVroidSplitModel();
     const matches = [];
     this.modelRoot?.traverse((obj) => {
-      if ((obj.isMesh || obj.isSkinnedMesh) && (!this.isExternalModel ? obj.name === targetName : obj.visible)) {
-        matches.push(obj);
-      }
+      if (!(obj.isMesh || obj.isSkinnedMesh)) return;
+      if (this.isExternalModel && obj.visible) matches.push(obj);
+      else if (isVroid && (obj.name === "Outfit_top" || obj.name === "Outfit_bottom")) matches.push(obj);
+      else if (!isVroid && obj.name === targetName) matches.push(obj);
     });
     return matches;
+  }
+
+  _disposePresetTextures() {
+    for (const tex of this.presetTextures) tex.dispose();
+    this.presetTextures = [];
+  }
+
+  _cloneWithTexture(mesh, tex, tintColor = null) {
+    if (!this.originalMaterials.has(mesh.uuid)) {
+      this.originalMaterials.set(mesh.uuid, mesh.material);
+    }
+    const baseMat = this.originalMaterials.get(mesh.uuid);
+    const cloned = Array.isArray(baseMat) ? baseMat.map((m) => m.clone()) : baseMat.clone();
+    for (const m of Array.isArray(cloned) ? cloned : [cloned]) {
+      m.map = tex;
+      if (tintColor && m.color) m.color.copy(tintColor);
+      m.needsUpdate = true;
+    }
+    mesh.material = cloned;
+  }
+
+  _restoreOriginalOutfitMaterials() {
+    this.modelRoot?.traverse((obj) => {
+      if ((obj.isMesh || obj.isSkinnedMesh) && this.originalMaterials.has(obj.uuid)) {
+        obj.material = this.originalMaterials.get(obj.uuid);
+      }
+    });
+  }
+
+  _applyPresetOutfit(outfitKey) {
+    const paths = presetOutfitTexturesFor(this.activeGender, outfitKey);
+    if (!paths) {
+      this._disposePresetTextures();
+      this._restoreOriginalOutfitMaterials();
+      return;
+    }
+    const texLoader = new THREE.TextureLoader();
+    const targets = [];
+    this.modelRoot?.traverse((obj) => {
+      if (!(obj.isMesh || obj.isSkinnedMesh)) return;
+      if (obj.name === "Outfit_top") targets.push([obj, paths.top]);
+      else if (obj.name === "Outfit_bottom") targets.push([obj, paths.bottom]);
+    });
+    if (!targets.length) return;
+    this._disposePresetTextures();
+    for (const [mesh, url] of targets) {
+      texLoader.load(url, (tex) => {
+        tex.flipY = false;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        this.presetTextures.push(tex);
+        this._cloneWithTexture(mesh, tex);
+      });
+    }
   }
 
   _applyTextureImage(img) {
@@ -227,17 +302,7 @@ class GuideViewer {
 
     const tint = new THREE.Color(this.textureTint?.value || "#ffffff");
     for (const mesh of targets) {
-      if (!this.originalMaterials.has(mesh.uuid)) {
-        this.originalMaterials.set(mesh.uuid, mesh.material);
-      }
-      const baseMat = this.originalMaterials.get(mesh.uuid);
-      const cloned = Array.isArray(baseMat) ? baseMat.map((m) => m.clone()) : baseMat.clone();
-      for (const m of Array.isArray(cloned) ? cloned : [cloned]) {
-        m.map = tex;
-        if (m.color) m.color.copy(tint);
-        m.needsUpdate = true;
-      }
-      mesh.material = cloned;
+      this._cloneWithTexture(mesh, tex, tint);
     }
   }
 
@@ -247,11 +312,10 @@ class GuideViewer {
     this.customTextureImage = null;
     if (this.textureInput) this.textureInput.value = "";
     if (this.textureTint) this.textureTint.value = "#ffffff";
-    this.modelRoot?.traverse((obj) => {
-      if ((obj.isMesh || obj.isSkinnedMesh) && this.originalMaterials.has(obj.uuid)) {
-        obj.material = this.originalMaterials.get(obj.uuid);
-      }
-    });
+    this._restoreOriginalOutfitMaterials();
+    if (this._isVroidSplitModel() && !this.isExternalModel) {
+      this._applyPresetOutfit(this._activeOutfitKey());
+    }
     this.setStatus("Đã đặt lại màu/vải mặc định.");
   }
 
@@ -262,21 +326,37 @@ class GuideViewer {
   loadDefault() {
     if (this.loadStarted) return;
     this.loadStarted = true;
-    this.setStatus("Đang tải nhân vật…");
+    this.loadCharacter(this._activeGenderKey());
+  }
+
+  loadCharacter(gender = "female") {
+    this.activeGender = gender === "male" ? "male" : "female";
+    const spec = CHARACTERS[this.activeGender];
+    this.setStatus(`Đang tải ${spec.label}…`);
     const draco = new DRACOLoader();
     draco.setDecoderPath(DRACO_PATH);
     const loader = new GLTFLoader();
     loader.setDRACOLoader(draco);
     loader.load(
-      "./assets/guide/guide.glb",
+      spec.glb,
       (gltf) => {
-        this._installGltf(gltf, false, "guide.glb");
+        this._installGltf(gltf, false, spec.glb);
         draco.dispose();
       },
       undefined,
       () => {
-        draco.dispose();
-        this.setStatus("Không tải được guide.glb. Hãy chạy web server và kiểm tra assets/guide.");
+        loader.load(
+          spec.fallbackGlb,
+          (gltf) => {
+            this._installGltf(gltf, false, spec.fallbackGlb);
+            draco.dispose();
+          },
+          undefined,
+          () => {
+            draco.dispose();
+            this.setStatus("Không tải được model 3D. Hãy kiểm tra web_app/frontend/assets/guide.");
+          },
+        );
       },
     );
   }
@@ -302,7 +382,9 @@ class GuideViewer {
   }
 
   _clearPreviousModel() {
+    this.meshNames = [];
     this._resetFabricTexture();
+    this._disposePresetTextures();
     this.originalMaterials.clear();
     if (this.modelRoot) this.scene.remove(this.modelRoot);
     if (this.floorMesh) this.scene.remove(this.floorMesh);
@@ -310,6 +392,7 @@ class GuideViewer {
     this.currentClip = null;
     this.headBone = null;
     this.eyesMesh = null;
+    this.blinkTarget = null;
     this.playlist = [];
     this.playlistIndex = -1;
   }
@@ -328,6 +411,12 @@ class GuideViewer {
         object.castShadow = true;
         object.receiveShadow = true;
         if (object.name === "Eyes") this.eyesMesh = object;
+        if (!this.blinkTarget && object.morphTargetDictionary && object.morphTargetInfluences) {
+          const blinkKey = Object.keys(object.morphTargetDictionary).find((k) => /blink|eye_close/i.test(k));
+          if (blinkKey) {
+            this.blinkTarget = { mesh: object, index: object.morphTargetDictionary[blinkKey] };
+          }
+        }
       }
       if (object.isBone && object.name === "head") this.headBone = object;
     });
@@ -380,11 +469,12 @@ class GuideViewer {
     this._renderClipUI(clipsByName, external);
     this._renderPlaylist();
 
-    const hasBuiltinOutfits = Object.values(OUTFITS).every((name) => this.meshNames.includes(name));
+    const isVroid = this._isVroidSplitModel();
+    const hasLegacyOutfits = this.meshNames.includes("Outfit_vest") && this.meshNames.includes("Outfit_aodai");
     this.section.querySelectorAll("input[name='guideOutfit']").forEach((input) => {
-      input.disabled = !this.meshNames.includes(OUTFITS[input.value]);
+      input.disabled = isVroid ? false : !this.meshNames.includes(OUTFITS[input.value] || "Outfit_vest");
     });
-    if (hasBuiltinOutfits) {
+    if (isVroid || hasLegacyOutfits) {
       this.setOutfit(this._activeOutfitKey());
     }
 
@@ -502,6 +592,9 @@ class GuideViewer {
     this.modelRoot?.traverse((object) => {
       if (Object.hasOwn(visibility, object.name)) object.visible = visibility[object.name];
     });
+    if (this._isVroidSplitModel() && !this.customTextureImage) {
+      this._applyPresetOutfit(key);
+    }
   }
 
   playClip(name, { fromPlaylist = false } = {}) {
@@ -543,14 +636,15 @@ class GuideViewer {
         this.headBone.rotation.y += THREE.MathUtils.clamp(this.pointerOffset.x * 0.16, -0.2, 0.2);
         this.headBone.rotation.x += THREE.MathUtils.clamp(this.pointerOffset.y * 0.08, -0.1, 0.1);
       }
-      if (this.eyesMesh) {
+      if (this.blinkTarget || this.eyesMesh) {
         const blinkWindow = this.elapsedTime - this.nextBlinkAt;
-        if (blinkWindow >= 0 && blinkWindow < 0.14) {
-          this.eyesMesh.scale.y = 0.15;
-        } else {
-          this.eyesMesh.scale.y = 1.0;
-          if (blinkWindow >= 0.14) this.nextBlinkAt = this.elapsedTime + 3.0 + Math.random() * 2.5;
+        const blinking = blinkWindow >= 0 && blinkWindow < 0.14;
+        if (this.blinkTarget) {
+          this.blinkTarget.mesh.morphTargetInfluences[this.blinkTarget.index] = blinking ? 1.0 : 0.0;
+        } else if (this.eyesMesh) {
+          this.eyesMesh.scale.y = blinking ? 0.15 : 1.0;
         }
+        if (blinkWindow >= 0.14) this.nextBlinkAt = this.elapsedTime + 3.0 + Math.random() * 2.5;
       }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);

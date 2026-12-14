@@ -20,18 +20,31 @@ def _vrm_bone_property_name(humanoid_name):
 
 
 def _select_guide():
-    names = {"GuideArmature", "Body_core", "Body_covered", "Outfit_vest", "Outfit_aodai", "Hair", "Eyes", "Eyebrows"}
-    objects = [bpy.data.objects.get(name) for name in names]
-    missing = sorted(name for name, obj in zip(names, objects) if obj is None)
-    if missing:
-        raise RuntimeError(f"Missing guide objects: {missing}")
-    shoes = bpy.data.objects.get("Shoes")
-    if shoes is not None:
-        objects.append(shoes)
+    armature = bpy.data.objects.get("GuideArmature")
+    if armature is None:
+        raise RuntimeError("Missing guide object: GuideArmature")
+    legacy_names = {"GuideArmature", "Body_core", "Body_covered", "Outfit_vest", "Outfit_aodai", "Hair", "Eyes", "Eyebrows"}
+    if all(bpy.data.objects.get(name) is not None for name in legacy_names):
+        objects = [bpy.data.objects[name] for name in legacy_names]
+        shoes = bpy.data.objects.get("Shoes")
+        if shoes is not None:
+            objects.append(shoes)
+    else:
+        objects = [armature]
+        for obj in bpy.data.objects:
+            if obj.type != "MESH":
+                continue
+            bound = obj.parent == armature or any(
+                m.type == "ARMATURE" and m.object == armature for m in obj.modifiers
+            )
+            if bound:
+                objects.append(obj)
+        if len(objects) <= 1:
+            raise RuntimeError("Missing guide meshes bound to GuideArmature.")
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objects:
         obj.select_set(True)
-    bpy.context.view_layer.objects.active = bpy.data.objects["GuideArmature"]
+    bpy.context.view_layer.objects.active = armature
     return objects
 
 
@@ -51,7 +64,7 @@ def _set_enum_if_supported(owner, property_name, value):
         setattr(owner, property_name, value)
 
 
-def _export_glb(path, draco):
+def _export_glb(path, draco, morph=False):
     options = {
         "filepath": str(path),
         "export_format": "GLB",
@@ -59,7 +72,7 @@ def _export_glb(path, draco):
         "export_animations": True,
         "export_animation_mode": "ACTIONS",
         "export_skins": True,
-        "export_morph": False,
+        "export_morph": bool(morph),
         "export_apply": True,
         "export_image_format": "JPEG",
         "export_yup": True,
@@ -71,14 +84,15 @@ def _export_glb(path, draco):
     bpy.ops.export_scene.gltf(**options)
 
 
-def export(input_blend, output_dir):
+def export(input_blend, output_dir, prefix="guide", export_morph=False, max_tex=1024):
     bpy.ops.wm.open_mainfile(filepath=str(input_blend))
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     objects = _select_guide()
-    _resize_textures()
-    _export_glb(output_dir / "guide_nodraco.glb", draco=False)
-    _export_glb(output_dir / "guide.glb", draco=True)
+    _resize_textures(max_dimension=max_tex)
+    has_shape_keys = bool(export_morph or any(obj.type == "MESH" and obj.data.shape_keys for obj in objects))
+    _export_glb(output_dir / f"{prefix}_nodraco.glb", draco=False, morph=has_shape_keys)
+    _export_glb(output_dir / f"{prefix}.glb", draco=True, morph=has_shape_keys)
 
     armature = bpy.data.objects["GuideArmature"]
     extension = getattr(armature.data, "vrm_addon_extension", None)
@@ -119,18 +133,20 @@ def export(input_blend, output_dir):
         meta.allow_redistribution = True
     _set_enum_if_supported(meta, "modification", "allowModificationRedistribution")
 
-    aodai = bpy.data.objects["Outfit_aodai"]
-    covered = bpy.data.objects["Body_covered"]
-    aodai.hide_set(True)
-    aodai.hide_render = True
-    covered.hide_set(True)
-    covered.hide_render = True
+    aodai = bpy.data.objects.get("Outfit_aodai")
+    covered = bpy.data.objects.get("Body_covered")
+    excluded = set()
+    for hidden_obj in (aodai, covered):
+        if hidden_obj is not None:
+            hidden_obj.hide_set(True)
+            hidden_obj.hide_render = True
+            excluded.add(hidden_obj)
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objects:
-        if obj not in {aodai, covered}:
+        if obj not in excluded:
             obj.select_set(True)
     bpy.context.view_layer.objects.active = armature
-    vrm_path = output_dir / "guide.vrm"
+    vrm_path = output_dir / f"{prefix}.vrm"
     if vrm_path.exists():
         vrm_path.unlink()
     result = bpy.ops.export_scene.vrm(filepath=str(vrm_path), export_only_selections=True)
@@ -144,8 +160,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--in", dest="input_blend", required=True, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--prefix", default="guide")
+    parser.add_argument("--morph", action="store_true")
     args = parser.parse_args(argv)
-    export(args.input_blend, args.out_dir)
+    export(args.input_blend, args.out_dir, prefix=args.prefix, export_morph=args.morph)
 
 
 if __name__ == "__main__":

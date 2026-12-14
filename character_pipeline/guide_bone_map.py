@@ -140,6 +140,34 @@ VRM_PARENT_CHAIN = (
     ("rightFoot", "rightLowerLeg"),
 )
 
+VROID_TO_GUIDE = {
+    "J_Bip_C_Hips": HUMANOID_TO_GUIDE["hips"],
+    "J_Bip_C_Spine": HUMANOID_TO_GUIDE["spine"],
+    "J_Bip_C_Chest": HUMANOID_TO_GUIDE["chest"],
+    "J_Bip_C_UpperChest": HUMANOID_TO_GUIDE["upperChest"],
+    "J_Bip_C_Neck": HUMANOID_TO_GUIDE["neck"],
+    "J_Bip_C_Head": HUMANOID_TO_GUIDE["head"],
+    "J_Bip_L_Shoulder": HUMANOID_TO_GUIDE["leftShoulder"],
+    "J_Bip_L_UpperArm": HUMANOID_TO_GUIDE["leftUpperArm"],
+    "J_Bip_L_LowerArm": HUMANOID_TO_GUIDE["leftLowerArm"],
+    "J_Bip_L_Hand": HUMANOID_TO_GUIDE["leftHand"],
+    "J_Bip_R_Shoulder": HUMANOID_TO_GUIDE["rightShoulder"],
+    "J_Bip_R_UpperArm": HUMANOID_TO_GUIDE["rightUpperArm"],
+    "J_Bip_R_LowerArm": HUMANOID_TO_GUIDE["rightLowerArm"],
+    "J_Bip_R_Hand": HUMANOID_TO_GUIDE["rightHand"],
+    "J_Bip_L_UpperLeg": HUMANOID_TO_GUIDE["leftUpperLeg"],
+    "J_Bip_L_LowerLeg": HUMANOID_TO_GUIDE["leftLowerLeg"],
+    "J_Bip_L_Foot": HUMANOID_TO_GUIDE["leftFoot"],
+    "J_Bip_R_UpperLeg": HUMANOID_TO_GUIDE["rightUpperLeg"],
+    "J_Bip_R_LowerLeg": HUMANOID_TO_GUIDE["rightLowerLeg"],
+    "J_Bip_R_Foot": HUMANOID_TO_GUIDE["rightFoot"],
+}
+for _side, _vroid_side, _guide_side in (("left", "L", "l"), ("right", "R", "r")):
+    for _finger, (_vroid_finger, _guide_finger) in _FINGER_NAMES.items():
+        for _segment, _vrm_joint in ((1, "Proximal"), (2, "Intermediate"), (3, "Distal")):
+            _canonical = f"{_side}{_vroid_finger}{_vrm_joint}"
+            VROID_TO_GUIDE[f"J_Bip_{_vroid_side}_{_vroid_finger}{_segment}"] = HUMANOID_TO_GUIDE[_canonical]
+
 
 def parse_motion_specs(specs):
     """Parses `--motion clip_name=path/to/motion.json` arguments into a dict."""

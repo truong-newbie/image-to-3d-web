@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CHARACTERS,
   CLIP_CATALOG,
   CLIP_GROUPS,
   advancePlaylist,
@@ -8,6 +9,7 @@ import {
   clampTextureRepeat,
   computeCropRect,
   nextClipAfter,
+  presetOutfitTexturesFor,
   removePlaylistAt,
   validateClips,
   visibilityFor,
@@ -69,4 +71,18 @@ test("computeCropRect and clampTextureRepeat sanitize fabric texture inputs", ()
   assert.equal(clampTextureRepeat(12), 8);
   assert.equal(clampTextureRepeat(0), 1);
   assert.equal(clampTextureRepeat("not-a-number"), 2);
+});
+
+test("CHARACTERS and presetOutfitTexturesFor resolve Male/Female VRoid outfits cleanly", () => {
+  assert.equal(CHARACTERS.female.glb, "./assets/guide/guide_female.glb");
+  assert.equal(CHARACTERS.male.glb, "./assets/guide/guide_male.glb");
+  assert.equal(presetOutfitTexturesFor("female", "original"), null);
+  assert.deepEqual(presetOutfitTexturesFor("male", "vest"), {
+    top: "./assets/guide/outfits/male_vest_top.png",
+    bottom: "./assets/guide/outfits/male_vest_bottom.png",
+  });
+  assert.deepEqual(
+    visibilityFor("aodai", ["Body_core", "Outfit_top", "Outfit_bottom", "Face", "Hair", "Shoes"]),
+    { Body_core: true, Outfit_top: true, Outfit_bottom: true, Face: true, Hair: true, Shoes: true },
+  );
 });
