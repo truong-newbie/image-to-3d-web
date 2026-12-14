@@ -244,15 +244,25 @@ def _render_previews(rig, actions, output_dir):
     scene.render.resolution_y = 768
     scene.render.resolution_percentage = 100
     output_dir.mkdir(parents=True, exist_ok=True)
-    for name, action in actions.items():
-        rig.animation_data.action = action
-        scene.frame_set(int(sum(action.frame_range) / 2))
-        bpy.context.view_layer.update()
-        scene.render.filepath = str(output_dir / f"preview_{name}.png")
-        try:
-            bpy.ops.render.render(write_still=True)
-        except Exception as exc:
-            print(f"Preview render failed for {name}: {exc}")
+    hidden_prev = []
+    for obj_name in ("Outfit_aodai", "Body_covered"):
+        obj = bpy.data.objects.get(obj_name)
+        if obj is not None:
+            hidden_prev.append((obj, obj.hide_render))
+            obj.hide_render = True
+    try:
+        for name, action in actions.items():
+            rig.animation_data.action = action
+            scene.frame_set(int(sum(action.frame_range) / 2))
+            bpy.context.view_layer.update()
+            scene.render.filepath = str(output_dir / f"preview_{name}.png")
+            try:
+                bpy.ops.render.render(write_still=True)
+            except Exception as exc:
+                print(f"Preview render failed for {name}: {exc}")
+    finally:
+        for obj, prev_state in hidden_prev:
+            obj.hide_render = prev_state
 
 
 def _ual_files(ual_file, extract_dir):

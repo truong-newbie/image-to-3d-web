@@ -86,7 +86,7 @@ def export(input_blend, output_dir):
     human_bones = extension.vrm1.humanoid.human_bones
     for humanoid_name, bone_name in HUMANOID_TO_GUIDE.items():
         bone_slot = getattr(human_bones, _vrm_bone_property_name(humanoid_name), None)
-        if bone_slot is not None and bone_name in armature.data.bones:
+        if bone_slot is not None and not bone_slot.node.bone_name and bone_name in armature.data.bones:
             bone_slot.node.bone_name = bone_name
     required = ("hips", "spine", "chest", "neck", "head", "leftUpperArm", "leftLowerArm", "leftHand",
                 "rightUpperArm", "rightLowerArm", "rightHand", "leftUpperLeg",
@@ -130,7 +130,7 @@ def export(input_blend, output_dir):
     vrm_path = output_dir / "guide.vrm"
     if vrm_path.exists():
         vrm_path.unlink()
-    result = bpy.ops.export_scene.vrm(filepath=str(vrm_path))
+    result = bpy.ops.export_scene.vrm(filepath=str(vrm_path), export_only_selections=True)
     if "FINISHED" not in result or not vrm_path.is_file() or vrm_path.stat().st_size <= 100 * 1024:
         raise RuntimeError(f"VRM export failed: result={result}, exists={vrm_path.is_file()}")
     print(f"Exported guide files to {output_dir}")

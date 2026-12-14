@@ -67,7 +67,11 @@ def _asset_license(asset_path):
     return {"file": Path(asset_path).name, "author": values.get("author", "see LICENSES.md"), "license": license_name}
 
 
-def _set_color(obj, rgba):
+def _set_color(obj, rgba, clear_image_links=False):
+    if not obj.data.materials:
+        mat = bpy.data.materials.new(name=f"{obj.name}Mat")
+        mat.use_nodes = True
+        obj.data.materials.append(mat)
     for material in obj.data.materials:
         if not material:
             continue
@@ -75,26 +79,22 @@ def _set_color(obj, rgba):
         if material.use_nodes:
             node = material.node_tree.nodes.get("Principled BSDF")
             if node:
+                if clear_image_links:
+                    for link in list(material.node_tree.links):
+                        if link.to_node == node and link.to_socket.name == "Base Color":
+                            material.node_tree.links.remove(link)
                 node.inputs["Base Color"].default_value = rgba
+                node.inputs["Roughness"].default_value = 0.65
 
 
-def _make_aodai_slit(outfit, hip_height):
-    """Adapt the CC0 long dress to an áo dài with a modest front slit below the hip."""
-    import bmesh
-
-    bm = bmesh.new()
-    bm.from_mesh(outfit.data)
-    faces = [
-        face for face in bm.faces
-        if hip_height > face.calc_center_median().z > hip_height - 0.42
-        and abs(face.calc_center_median().x) < 0.028
-        and face.normal.y < -0.35
-    ]
-    if faces:
-        bmesh.ops.delete(bm, geom=faces, context="FACES")
-        bm.to_mesh(outfit.data)
-        outfit.data.update()
-    bm.free()
+def _offset_surface(obj, strength=0.003):
+    mod = obj.modifiers.new(name="SurfaceOffset", type="DISPLACE")
+    mod.strength = strength
+    mod.mid_level = 0.0
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.modifier_apply(modifier=mod.name)
 
 
 def _mesh_triangles(obj):
@@ -238,12 +238,14 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
     vest = HumanService.add_mhclo_asset(str(vest_path), body, asset_type="Clothes", subdiv_levels=0, interpolate_weights=True)
     aodai = HumanService.add_mhclo_asset(str(aodai_path), body, asset_type="Clothes", subdiv_levels=0, interpolate_weights=True)
     vest.name, aodai.name = "Outfit_vest", "Outfit_aodai"
-    _make_aodai_slit(aodai, body.dimensions.z * 0.58)
-    _set_color(vest, (0.06, 0.12, 0.24, 1.0))
-    _set_color(aodai, (0.68, 0.045, 0.08, 1.0))
+    _offset_surface(hair, strength=0.003)
+    _set_color(hair, (0.06, 0.05, 0.05, 1.0), clear_image_links=False)
+    _set_color(vest, (0.06, 0.12, 0.24, 1.0), clear_image_links=False)
+    _set_color(aodai, (0.68, 0.045, 0.08, 1.0), clear_image_links=True)
     _decimate_to(vest, 6000)
     _decimate_to(aodai, 6000)
 
+    _set_color(body, (0.76, 0.56, 0.43, 1.0), clear_image_links=True)
     covered = _covered_body_vertices(body, [vest, aodai])
     split = _split_body(body, covered)
     _decimate_to(split["Body_core"], 7000)
@@ -257,6 +259,7 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
     if missing:
         raise RuntimeError(f"game_engine rig is missing required guide bones: {missing}")
     for obj in (split["Body_core"], split["Body_covered"], vest, aodai, hair, eyebrows, eyes):
+        obj.data.name = obj.name
         armature_modifiers = [modifier for modifier in obj.modifiers if modifier.type == "ARMATURE"]
         bound = any(modifier.object == rig for modifier in armature_modifiers)
         if obj == eyes and not bound:

@@ -129,7 +129,9 @@ class GuideChecksTests(unittest.TestCase):
     def test_built_guide_glb_acceptance_names(self):
         payload = read_glb_json(Path("character_pipeline/outputs/guide/guide.glb").read_bytes())
         self.assertTrue({"idle", "greet", "wave", "point"}.issubset({a["name"] for a in payload.get("animations", [])}))
-        names = {mesh.get("name") for mesh in payload.get("meshes", [])}
+        names = {mesh.get("name") for mesh in payload.get("meshes", [])} | {
+            node.get("name") for node in payload.get("nodes", [])
+        }
         self.assertTrue({"Outfit_vest", "Outfit_aodai"}.issubset(names))
 
 

@@ -137,7 +137,14 @@ if not (vrm_ok and mpfb_import_ok):
 
 if [ "${INSTALL_MOCAP_DEPS:-1}" = "1" ]; then
   echo "[4/4] Installing optional video-mocap Python dependencies..."
-  pip install -q "mediapipe>=0.10.14,<0.10.30" "opencv-python-headless<4.12" "numpy<2" scipy
+  if python3 -c "import sys; sys.exit(0 if sys.version_info < (3, 13) else 1)"; then
+    pip install -q "mediapipe>=0.10.14,<0.10.30" "opencv-python-headless<4.12" "numpy<2" scipy
+  else
+    echo "Python >= 3.13 detected; creating isolated Python 3.12 venv at /content/mp_venv for MediaPipe 0.10.x..."
+    pip install -q uv
+    uv venv -q -p 3.12 /content/mp_venv
+    uv pip install -q --python /content/mp_venv/bin/python "mediapipe>=0.10.14,<0.10.30" "opencv-python-headless<4.12" "numpy<2" scipy
+  fi
 else
   echo "[4/4] Skipping video-mocap dependencies (not needed for guide character)."
 fi
