@@ -25,12 +25,26 @@ from character_pipeline.procedural_gestures import gesture_keys  # noqa: E402
 from character_pipeline.schema import validate_motion_payload  # noqa: E402
 
 
-ALIASES = {
+GUIDE_CLIP_ALIASES = {
     "idle": ("idle_loop", "idle"),
     "greet": ("idle_talking", "talk", "greet", "bow", "salute", "hello"),
-    "wave": ("wave", "hello", "walk_formal", "walk_loop"),
     "point": ("interact", "point", "gesture"),
+    "sit_enter": ("sitting_enter",),
+    "sit_idle": ("sitting_idle",),
+    "sit_talk": ("sitting_talking",),
+    "sit_exit": ("sitting_exit",),
+    "wave": ("walk_formal", "wave", "hello"),
+    "walk": ("walk_loop", "walk"),
+    "jog": ("jog_fwd", "jog"),
+    "crouch_idle": ("crouch_idle",),
+    "crouch_walk": ("crouch_fwd",),
+    "jump_start": ("jump_start",),
+    "jump_land": ("jump_land",),
+    "pickup": ("pickup_table", "pickup"),
+    "dance": ("dance_loop", "dance"),
 }
+ALIASES = GUIDE_CLIP_ALIASES
+CORE_CLIPS = ("idle", "greet", "wave", "point")
 
 
 def _depth(bone):
@@ -258,7 +272,10 @@ def _render_previews(rig, actions, output_dir):
             hidden_prev.append((obj, obj.hide_render))
             obj.hide_render = True
     try:
-        for name, action in actions.items():
+        for name in ("idle", "greet", "point"):
+            action = actions.get(name)
+            if not action:
+                continue
             rig.animation_data.action = action
             scene.frame_set(int(sum(action.frame_range) / 2))
             bpy.context.view_layer.update()
@@ -276,7 +293,7 @@ def _render_previews(rig, actions, output_dir):
             rig.animation_data.action = actions["idle"]
             scene.frame_set(int(sum(actions["idle"].frame_range) / 2))
             bpy.context.view_layer.update()
-            scene.render.filepath = str(output_dir / "preview_aodai.png")
+            scene.render.filepath = str(output_dir.resolve() / "preview_aodai.png")
             try:
                 bpy.ops.render.render(write_still=True)
             except Exception as exc:
@@ -308,7 +325,8 @@ def _ual_files(ual_file, extract_dir):
     raise ValueError("UAL input must be a .zip, directory, .glb, or .fbx")
 
 
-def _import_retarget_file(path, name, target_rig, keep_objects, action_names):
+def _import_ual_bundle(path):
+    """Imports a UAL GLB/FBX once and returns (imported_rigs, imported_actions, cleanup_actions)."""
     before_actions = set(bpy.data.actions)
     try:
         if path.suffix.lower() == ".glb":
@@ -316,47 +334,10 @@ def _import_retarget_file(path, name, target_rig, keep_objects, action_names):
         else:
             bpy.ops.import_scene.fbx(filepath=str(path))
     except Exception as exc:
-        print(f"UAL import failed for {path.name}; using procedural fallback: {exc}")
-        _remove_imported_objects(keep_objects)
-        for action in list(bpy.data.actions):
-            if action not in before_actions and action.users == 0:
-                bpy.data.actions.remove(action)
-        return None
-    imported_rigs = [obj for obj in bpy.data.objects if obj not in keep_objects and obj.type == "ARMATURE"]
+        print(f"UAL import failed for {path.name}: {exc}")
+        return [], [], []
     imported_actions = [action for action in bpy.data.actions if action not in before_actions]
-    action_names.update(action.name for action in imported_actions)
-    if imported_rigs:
-        source_rig = imported_rigs[-1]
-        source_action = _source_action_for(name, imported_actions)
-        if source_action is None and len(imported_actions) == 1:
-            source_action = imported_actions[0]
-        action_matches = source_action is not None and any(
-            alias in source_action.name.lower() for alias in ALIASES[name]
-        )
-        path_matches = any(alias in path.stem.lower() for alias in ALIASES[name])
-        if source_action is not None and (action_matches or path_matches):
-            source_name = source_action.name
-            source_action.name = f"UAL_Source_{name}"
-            mapping, missing = resolve_bone_map(source_rig.data.bones.keys(), target_rig.data.bones.keys())
-            if not missing:
-                action = _retarget_action(source_rig, source_action, target_rig, mapping, name)
-                if action:
-                    action["source_clip"] = source_name
-                    action["source"] = "ual"
-                    result = action
-                else:
-                    result = None
-            else:
-                result = None
-        else:
-            result = None
-    else:
-        result = None
-    _remove_imported_objects(keep_objects)
-    for imported_action in imported_actions:
-        if imported_action.users == 0:
-            bpy.data.actions.remove(imported_action)
-    return result
+    return imported_actions
 
 
 def build(input_blend, output_blend, ual_file=None, motion_specs=None, render_previews=True):
@@ -370,32 +351,59 @@ def build(input_blend, output_blend, ual_file=None, motion_specs=None, render_pr
     motion_map = parse_motion_specs(motion_specs)
     ual_paths = _ual_files(ual_file, out.parent / "ual_extracted")
     in_place_ual = [path for path in ual_paths if "_rm" not in path.stem.lower()] or ual_paths
+    prefer_glb = [path for path in in_place_ual if path.suffix.lower() == ".glb"] or in_place_ual
     action_names = set()
     if ual_file and not ual_paths:
         print(f"No GLB/FBX animation files found in UAL input: {ual_file}")
 
     actions = {}
     report = {}
-    for name in ("idle", "greet", "wave", "point"):
-        action = None
+    for name in GUIDE_CLIP_ALIASES:
         if name in motion_map:
             action = _motion_json_action(rig, name, motion_map[name], target_fps=30)
-        if action is None:
-            candidates = [
-                path for path in in_place_ual
-                if any(alias in path.stem.lower() for alias in ALIASES[name])
-            ]
-            if not candidates:
-                candidates = in_place_ual
-            keep_objects = set(bpy.data.objects)
-            for candidate in candidates:
-                action = _import_retarget_file(candidate, name, rig, keep_objects, action_names)
-                if action:
-                    break
-        if action is None:
+            actions[name] = action
+            report[name] = {"frames": action.get("frames", 0), "source": action.get("source", "motion")}
+
+    keep_objects = set(bpy.data.objects)
+    imported_action_pool = []
+    for candidate in prefer_glb:
+        missing_clips = [name for name in GUIDE_CLIP_ALIASES if name not in actions]
+        if not missing_clips:
+            break
+        imported_actions = _import_ual_bundle(candidate)
+        imported_action_pool.extend(imported_actions)
+        action_names.update(action.name for action in imported_actions)
+        imported_rigs = [obj for obj in bpy.data.objects if obj not in keep_objects and obj.type == "ARMATURE"]
+        if imported_rigs and imported_actions:
+            source_rig = imported_rigs[-1]
+            mapping, missing_bones = resolve_bone_map(source_rig.data.bones.keys(), rig.data.bones.keys())
+            if not missing_bones:
+                for name in missing_clips:
+                    source_action = _source_action_for(name, imported_actions)
+                    if source_action is None and len(imported_actions) == 1 and any(
+                        alias in candidate.stem.lower() for alias in GUIDE_CLIP_ALIASES[name]
+                    ):
+                        source_action = imported_actions[0]
+                    if source_action is None:
+                        continue
+                    source_name = source_action.name
+                    action = _retarget_action(source_rig, source_action, rig, mapping, name)
+                    if action:
+                        action["source_clip"] = source_name
+                        action["source"] = "ual"
+                        actions[name] = action
+                        report[name] = {"frames": action.get("frames", 0), "source": "ual"}
+        _remove_imported_objects(keep_objects)
+
+    for imported_action in imported_action_pool:
+        if imported_action.users == 0:
+            bpy.data.actions.remove(imported_action)
+
+    for name in CORE_CLIPS:
+        if name not in actions:
             action = _procedural_action(rig, name)
-        actions[name] = action
-        report[name] = {"frames": action.get("frames", 0), "source": action.get("source", "procedural")}
+            actions[name] = action
+            report[name] = {"frames": action.get("frames", 0), "source": action.get("source", "procedural")}
 
     if ual_file:
         actions_path = Path(ual_file) if Path(ual_file).is_dir() else Path(ual_file).parent

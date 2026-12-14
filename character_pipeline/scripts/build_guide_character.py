@@ -268,6 +268,10 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
     _decimate_to(aodai, 8000)
 
     _set_color(body, (0.46, 0.26, 0.17, 1.0), clear_image_links=True)
+    # Remove MPFB2 auto-generated MASK modifiers so sleeveless Aodai never hides upper arms.
+    for mod in list(body.modifiers):
+        if mod.type == "MASK":
+            body.modifiers.remove(mod)
     # Use intersection of Vest & Aodai coverage so sleeveless Aodai keeps bare arms visible.
     covered = _covered_body_vertices(body, [vest]) & _covered_body_vertices(body, [aodai])
     split = _split_body(body, covered)
