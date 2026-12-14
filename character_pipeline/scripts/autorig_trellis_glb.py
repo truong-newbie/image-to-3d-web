@@ -156,7 +156,9 @@ def _retarget_clips(rig, ual_file: Path, clips):
     imported_actions = []
     source_rig = None
     if ual_file.exists():
-        imported_actions, imported_rigs = _import_ual_bundle(ual_file)
+        imported = _import_ual_bundle(ual_file)
+        imported_actions = imported[0] if isinstance(imported, tuple) else imported
+        imported_rigs = [obj for obj in bpy.data.objects if obj not in keep_objects and obj.type == "ARMATURE"]
         dst_names = set(rig.data.bones.keys())
         for candidate in imported_rigs:
             _, missing_bones = resolve_bone_map(set(candidate.data.bones.keys()), dst_names)
