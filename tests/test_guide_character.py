@@ -3,6 +3,14 @@ import struct
 import unittest
 from pathlib import Path
 
+from character_pipeline.autorig_math import (
+    GUIDE_BONE_PARENTS,
+    REGION_BONES,
+    classify_vertex_region,
+    compute_region_capsule_weights,
+    detect_front_flip_needed,
+    estimate_apose_landmarks,
+)
 from character_pipeline.guide_bone_map import (
     HUMANOID_TO_GUIDE,
     REQUIRED_HUMANOID,
@@ -144,6 +152,52 @@ class GuideChecksTests(unittest.TestCase):
             node.get("name") for node in payload.get("nodes", [])
         }
         self.assertTrue({"Outfit_vest", "Outfit_aodai"}.issubset(names))
+
+
+class AutorigMathTests(unittest.TestCase):
+    def _synthetic_apose_cloud(self):
+        pts = []
+        # Torso + neck + head centered at X=0
+        for z_i in range(25):
+            z = 0.80 + z_i * 0.036
+            w = 0.04 if 1.38 <= z <= 1.47 else (0.14 if 0.90 <= z <= 1.36 else 0.08)
+            for x in (-w, 0.0, w):
+                for y in (-0.05, 0.05):
+                    pts.append((x, y, z))
+        # Arms angled down 45 deg
+        for t_i in range(1, 12):
+            t = t_i / 11.0
+            for sign in (-1.0, 1.0):
+                pts.append((sign * (0.16 + 0.44 * t), 0.0, 1.36 - 0.42 * t))
+        # Legs left/right + forward toes toward -Y
+        for z_i in range(18):
+            z = z_i * 0.043
+            for sign in (-1.0, 1.0):
+                pts.append((sign * 0.10, 0.0, z))
+        for sign in (-1.0, 1.0):
+            pts.append((sign * 0.10, -0.14, 0.02))
+        return pts
+
+    def test_landmarks_regions_and_normalized_weights(self):
+        cloud = self._synthetic_apose_cloud()
+        self.assertFalse(detect_front_flip_needed(cloud, height=1.70))
+        flipped = [(x, -y, z) for x, y, z in cloud]
+        self.assertTrue(detect_front_flip_needed(flipped, height=1.70))
+
+        landmarks = estimate_apose_landmarks(cloud, height=1.70)
+        self.assertEqual(set(landmarks["segments"].keys()), set(GUIDE_BONE_PARENTS.keys()))
+
+        left_wrist_pt = (0.52, 0.0, 1.02)
+        region = classify_vertex_region(left_wrist_pt, landmarks)
+        self.assertEqual(region, "arm_l")
+        weights = compute_region_capsule_weights(left_wrist_pt, region, landmarks["segments"])
+        self.assertTrue(set(weights.keys()).issubset(set(REGION_BONES["arm_l"])))
+        self.assertAlmostEqual(sum(weights.values()), 1.0, places=5)
+
+    def test_builtin_male_female_apose_templates_exist(self):
+        root = Path("character_pipeline/assets/templates")
+        for name in ("male_apose.png", "female_apose.png", "sample_aodai_garment.png"):
+            self.assertTrue((root / name).is_file(), f"Missing template: {name}")
 
 
 if __name__ == "__main__":
