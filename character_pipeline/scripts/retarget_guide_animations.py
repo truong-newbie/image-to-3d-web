@@ -65,48 +65,55 @@ def _retarget_action(source_rig, source_action, target_rig, mapping, action_name
     start, end = (int(source_action.frame_range[0]), int(source_action.frame_range[1]))
     frame_end = max(start + 1, end)
     bone_pairs = sorted(
-        mapping.items(),
+        (
+            (src_name, dst_name)
+            for src_name, dst_name in mapping.items()
+            if not any(f in dst_name for f in ("thumb_", "index_", "middle_", "ring_", "pinky_"))
+        ),
         key=lambda pair: _depth(target_rig.data.bones[pair[1]]),
     )
     target_pose = target_rig.pose.bones
     source_pose = source_rig.pose.bones
     previous_quaternions = {}
+    src_arm_rot = source_rig.matrix_world.to_3x3().normalized()
+    dst_arm_rot_inv = target_rig.matrix_world.to_3x3().normalized().inverted()
+
+    # Precompute constant T-to-A + local bone-roll offset per bone so elbows/wrists never twist.
+    roll_offsets = {}
+    for source_name, target_name in bone_pairs:
+        src_rest_w = src_arm_rot @ source_rig.data.bones[source_name].matrix_local.to_3x3().normalized()
+        dst_rest_w = dst_arm_rot_inv @ target_rig.data.bones[target_name].matrix_local.to_3x3().normalized()
+        src_rest_dir = (src_rest_w @ Vector((0.0, 1.0, 0.0))).normalized()
+        dst_rest_dir = (dst_rest_w @ Vector((0.0, 1.0, 0.0))).normalized()
+        t_to_a = src_rest_dir.rotation_difference(dst_rest_dir).to_matrix()
+        roll_offsets[target_name] = (t_to_a @ src_rest_w).inverted() @ dst_rest_w
 
     for frame in range(start, frame_end + 1, 2):
         source_scene.frame_set(frame)
         bpy.context.view_layer.update()
         for source_name, target_name in bone_pairs:
-            src_bone = source_rig.data.bones[source_name]
             dst_bone = target_rig.data.bones[target_name]
             src_pose_bone = source_pose[source_name]
             dst_pose_bone = target_pose[target_name]
-            source_rest = src_bone.matrix_local.to_3x3().normalized()
-            source_current = src_pose_bone.matrix.to_3x3().normalized()
-            target_rest = dst_bone.matrix_local.copy()
-            delta = source_current @ source_rest.inverted()
-            desired = (delta @ target_rest.to_3x3()).to_quaternion().normalized()
-            desired_pose = target_rest.copy()
-            desired_pose.translation = dst_bone.head_local
-            desired_pose = Matrix.LocRotScale(
-                desired_pose.translation,
-                desired,
-                target_rest.to_scale(),
-            )
+
+            src_cur_w = dst_arm_rot_inv @ (src_arm_rot @ src_pose_bone.matrix.to_3x3().normalized())
+            desired = (src_cur_w @ roll_offsets[target_name]).to_quaternion().normalized()
+
             parent = dst_bone.parent
             if parent:
                 parent_pose = target_pose[parent.name].matrix
                 parent_rest = parent.matrix_local
-                parent_basis = parent_pose @ parent_rest.inverted() @ target_rest
+                parent_basis = parent_pose @ parent_rest.inverted() @ dst_bone.matrix_local
             else:
-                parent_basis = target_rest
+                parent_basis = dst_bone.matrix_local
             dst_pose_bone.rotation_mode = "QUATERNION"
-            dst_pose_bone.matrix_basis = parent_basis.inverted() @ desired_pose
-            bpy.context.view_layer.update()
-            quaternion = dst_pose_bone.rotation_quaternion.copy()
+            dst_pose_bone.location = (0.0, 0.0, 0.0)
+            quaternion = (parent_basis.to_3x3().inverted() @ desired.to_matrix()).to_quaternion().normalized()
             previous = previous_quaternions.get(target_name)
             if previous is not None and quaternion.dot(previous) < 0:
                 quaternion = Quaternion(tuple(-value for value in quaternion))
-                dst_pose_bone.rotation_quaternion = quaternion
+            dst_pose_bone.rotation_quaternion = quaternion
+            bpy.context.view_layer.update()
             previous_quaternions[target_name] = quaternion.copy()
             dst_pose_bone.keyframe_insert(data_path="rotation_quaternion", frame=frame, group=target_name)
 
@@ -255,7 +262,7 @@ def _render_previews(rig, actions, output_dir):
             rig.animation_data.action = action
             scene.frame_set(int(sum(action.frame_range) / 2))
             bpy.context.view_layer.update()
-            scene.render.filepath = str(output_dir / f"preview_{name}.png")
+            scene.render.filepath = str(output_dir.resolve() / f"preview_{name}.png")
             try:
                 bpy.ops.render.render(write_still=True)
             except Exception as exc:
