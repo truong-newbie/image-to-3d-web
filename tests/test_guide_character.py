@@ -56,6 +56,17 @@ class GuideBoneMapTests(unittest.TestCase):
         self.assertIn("--motion", joined)
         self.assertIn("validate_guide.py", joined)
 
+    def test_colab_custom_outfit_3d_notebook_valid_json(self):
+        nb_path = Path("character_pipeline/colab_custom_outfit_3d.ipynb")
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+        self.assertEqual(nb.get("nbformat"), 4)
+        code_cells = [c for c in nb.get("cells", []) if c.get("cell_type") == "code"]
+        self.assertEqual(len(code_cells), 4)
+        joined = "\n".join("".join(c.get("source", [])) for c in code_cells)
+        self.assertIn("run_tryon.py", joined)
+        self.assertIn("TrellisImageTo3DPipeline", joined)
+        self.assertIn("mixamo.com", joined.lower())
+
 
 class GuideGestureTests(unittest.TestCase):
     def test_gestures_use_guide_bones_and_valid_angles(self):

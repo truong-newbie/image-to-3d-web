@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { nextClipAfter, validateClips, visibilityFor } from "../web_app/frontend/guide_state.mjs";
+import {
+  CLIP_CATALOG,
+  CLIP_GROUPS,
+  advancePlaylist,
+  appendPlaylistClip,
+  clampTextureRepeat,
+  computeCropRect,
+  nextClipAfter,
+  removePlaylistAt,
+  validateClips,
+  visibilityFor,
+} from "../web_app/frontend/guide_state.mjs";
 
 test("vest visibility hides áo dài and covered body", () => {
   assert.deepEqual(visibilityFor("vest", ["Outfit_vest", "Outfit_aodai", "Body_covered", "Body_core"]), {
@@ -31,4 +42,31 @@ test("clip validation lists the missing clips in playback order", () => {
 
 test("unknown outfits are rejected", () => {
   assert.throws(() => visibilityFor("uniform", []), RangeError);
+});
+
+test("CLIP_CATALOG provides at least 15 unique clips across known groups", () => {
+  assert.ok(CLIP_CATALOG.length >= 15);
+  const keys = new Set(CLIP_CATALOG.map((c) => c.key));
+  assert.equal(keys.size, CLIP_CATALOG.length);
+  for (const clip of CLIP_CATALOG) {
+    assert.ok(CLIP_GROUPS.includes(clip.group), `Unknown group: ${clip.group}`);
+  }
+});
+
+test("playlist helpers append, remove, and advance back to idle", () => {
+  let list = appendPlaylistClip([], "walk", ["idle", "walk", "greet"]);
+  list = appendPlaylistClip(list, "greet", ["idle", "walk", "greet"]);
+  list = appendPlaylistClip(list, "missing_clip", ["idle", "walk", "greet"]);
+  assert.deepEqual(list, ["walk", "greet"]);
+  assert.deepEqual(advancePlaylist(list, 0), { nextClip: "greet", nextIndex: 1, done: false });
+  assert.deepEqual(advancePlaylist(list, 1), { nextClip: "idle", nextIndex: -1, done: true });
+  assert.deepEqual(removePlaylistAt(list, 0), ["greet"]);
+});
+
+test("computeCropRect and clampTextureRepeat sanitize fabric texture inputs", () => {
+  assert.deepEqual(computeCropRect(1000, 800, true), { sx: 260, sy: 160, sw: 480, sh: 480 });
+  assert.deepEqual(computeCropRect(1000, 800, false), { sx: 0, sy: 0, sw: 1000, sh: 800 });
+  assert.equal(clampTextureRepeat(12), 8);
+  assert.equal(clampTextureRepeat(0), 1);
+  assert.equal(clampTextureRepeat("not-a-number"), 2);
 });
