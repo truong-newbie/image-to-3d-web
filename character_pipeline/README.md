@@ -77,3 +77,40 @@ blender -b --python character_pipeline/scripts/retarget_and_render.py -- \
 
 - Tài sản `.vrm`/`.glb` đầu ra **chỉ** dùng hình học **MPFB2 (CC0)** hoặc asset 3D nội bộ tự dựng (`custom_cc0`, `artist_original`).
 - Tuyệt đối không gắn mesh `SMPL` / `SMPL-X` vào nhân vật xuất bản (pipeline kiểm tra và chặn ngay từ `schema.py` & `packaging.py`). Các mô hình mocap (`MediaPipe`, `GVHMR`) chỉ được phép trích xuất góc xoay khớp (`rotations`) và trọng số biểu cảm (`expressions`).
+
+## Guide character (hướng dẫn viên 3D)
+
+Nhân vật guide là pipeline riêng, dùng MPFB2/MakeHuman CC0, hai outfit MHCLO,
+bốn action Humanoid, GLB/VRM và panel three.js. Tài sản tải về không commit;
+nguồn và license nằm trong `assets/guide/LICENSES.md`.
+
+### Build trên Google Colab
+
+Máy Windows không tương thích với instruction set của Blender cục bộ có thể build
+trên Colab bằng notebook `colab_guide_character.ipynb`:
+
+1. Chạy `scripts/make-guide-colab-bundle.ps1` trong PowerShell tại repo.
+2. Mở notebook Colab, upload `outputs/guide/guide-colab-source.zip`, rồi chạy các cell theo thứ tự.
+3. Notebook tải các pack MakeHuman CC0, cài Blender 4.2/MPFB2/VRM, build và validate artifact.
+4. Tải `guide-character-artifacts.zip` từ cell cuối; chép `guide.glb` vào `web_app/frontend/assets/guide/guide.glb`.
+
+### Build thủ công
+
+```bash
+bash character_pipeline/scripts/setup_blender_colab.sh
+bash character_pipeline/scripts/fetch_guide_assets.sh
+blender -b -P character_pipeline/scripts/build_guide_character.py -- --out-dir character_pipeline/outputs/guide
+blender -b -P character_pipeline/scripts/retarget_guide_animations.py -- --in character_pipeline/outputs/guide/guide_base.blend --out character_pipeline/outputs/guide/guide_animated.blend
+blender -b -P character_pipeline/scripts/export_guide.py -- --in character_pipeline/outputs/guide/guide_animated.blend --out-dir character_pipeline/outputs/guide
+blender -b -P character_pipeline/scripts/validate_guide.py -- --blend character_pipeline/outputs/guide/guide_animated.blend --glb character_pipeline/outputs/guide/guide.glb --vrm character_pipeline/outputs/guide/guide.vrm --report character_pipeline/outputs/guide/validate_report.json
+```
+
+Quaternius UAL là nguồn CC0 tùy chọn cho retarget. Nếu không tải được archive hoặc
+không có clip phù hợp, pipeline tự tạo các action CC0 trong
+`procedural_gestures.py`. Không dùng mocap/video.
+
+### Dùng trên web và Unity
+
+- Chạy `python web_app/local_app.py`, cuộn tới “Hướng dẫn viên 3D”, rồi chọn Áo dài/Vest hoặc bấm một trong bốn nút animation.
+- Unity: cài UniVRM, kéo `guide.vrm` vào Assets và dùng prefab được import; VRM chứa mapping Humanoid. Với `guide_nodraco.glb`, dùng glTFast để import mesh/skinning/animation. Dùng VRM khi cần Avatar Humanoid trực tiếp.
+- Khi tự đổi outfit trong Unity, bật một trong `Outfit_vest`/`Outfit_aodai` và ẩn `Body_covered`.

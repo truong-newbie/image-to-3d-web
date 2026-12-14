@@ -55,3 +55,9 @@ Thư mục `web_app/frontend` là web tĩnh thuần, có thể đưa lên Intern
 - **Chia sẻ cho người khác không cần tự dán link API:**
   - Sau khi dán link API Colab vào web, bấm nút **Copy link chia sẻ** trên thanh công cụ để lấy link dạng `https://ten-cua-ban.pages.dev/?api=https://xxxx.trycloudflare.com`. Người mở link đó sẽ tự động kết nối luôn.
   - *(Lưu ý: mỗi lần bật lại Colab, `trycloudflare.com` sẽ cấp link mới. Colab và Quick Tunnel phù hợp để thử nghiệm; nếu cần dịch vụ luôn sẵn sàng, cần chuyển backend sang máy chủ GPU và dùng địa chỉ API ổn định.)*
+
+## Hướng dẫn viên 3D
+
+Frontend có panel guide độc lập với Studio. Mô hình được tải trễ từ `frontend/assets/guide/guide.glb` khi người dùng cuộn tới panel; radio đổi Áo dài/Vest và các nút Đứng/Chào/Vẫy tay/Chỉ tay dùng cùng một `AnimationMixer` mà không tải lại trang.
+
+Để build model, xem [hướng dẫn trong character_pipeline](../character_pipeline/README.md). Chạy bằng python web_app/local_app.py hoặc một web server HTTP; không mở index.html bằng file:// vì trình duyệt cần tải ES module và GLB.
