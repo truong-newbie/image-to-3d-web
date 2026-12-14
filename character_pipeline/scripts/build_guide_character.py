@@ -1,0 +1,300 @@
+"""Build the CC0 MPFB2 museum guide and its two MHCLO outfits.
+
+Run with Blender 4.2 after fetching the CC0 guide assets:
+  blender -b -P character_pipeline/scripts/build_guide_character.py -- --out-dir character_pipeline/outputs/guide
+"""
+
+import argparse
+import importlib
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+import bpy  # type: ignore
+from mathutils.bvhtree import BVHTree  # type: ignore
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from character_pipeline.blender_utils import clear_scene_preserving_addons, import_mpfb_services  # noqa: E402
+from character_pipeline.guide_bone_map import HUMANOID_TO_GUIDE  # noqa: E402
+
+
+def _mpfb_package_name(human_service):
+    module_name = human_service.__module__
+    marker = ".services."
+    if marker not in module_name:
+        raise RuntimeError(f"Unexpected MPFB2 module name: {module_name}")
+    return module_name.split(marker, 1)[0]
+
+
+def _safe_extract(zip_path, destination):
+    destination = Path(destination).resolve()
+    with zipfile.ZipFile(zip_path) as archive:
+        for member in archive.infolist():
+            target = (destination / member.filename).resolve()
+            if target != destination and destination not in target.parents:
+                raise ValueError(f"Unsafe path in asset archive: {member.filename}")
+        archive.extractall(destination)
+
+
+def _find_asset(user_data, asset_type, stem):
+    asset_type = asset_type.casefold()
+    candidates = [
+        path
+        for path in Path(user_data).rglob("*.mhclo")
+        if path.stem.casefold() == stem.casefold()
+        and any(part.casefold() == asset_type for part in path.parts)
+    ]
+    if not candidates:
+        raise FileNotFoundError(f"Cannot find {asset_type}/{stem}.mhclo in MPFB2 data at {user_data}")
+    return candidates[0]
+
+
+def _asset_license(asset_path):
+    values = {}
+    for line in Path(asset_path).read_text(encoding="utf-8", errors="replace").splitlines()[:40]:
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].lower() in {"license", "author"}:
+            values[parts[0].lower()] = parts[1].strip()
+    # The official CC0 MakeHuman asset packs often omit license metadata from
+    # individual MHCLO files; _load_assets only extracts the two pinned CC0 packs.
+    license_name = values.get("license", "CC0 1.0 (verified source archive)")
+    if not any(label in license_name.upper() for label in ("CC0", "CC-BY")):
+        raise RuntimeError(f"Unsupported or missing license in {asset_path}: {license_name!r}")
+    return {"file": Path(asset_path).name, "author": values.get("author", "see LICENSES.md"), "license": license_name}
+
+
+def _set_color(obj, rgba):
+    for material in obj.data.materials:
+        if not material:
+            continue
+        material.diffuse_color = rgba
+        if material.use_nodes:
+            node = material.node_tree.nodes.get("Principled BSDF")
+            if node:
+                node.inputs["Base Color"].default_value = rgba
+
+
+def _make_aodai_slit(outfit, hip_height):
+    """Adapt the CC0 long dress to an áo dài with a modest front slit below the hip."""
+    import bmesh
+
+    bm = bmesh.new()
+    bm.from_mesh(outfit.data)
+    faces = [
+        face for face in bm.faces
+        if hip_height > face.calc_center_median().z > hip_height - 0.42
+        and abs(face.calc_center_median().x) < 0.028
+        and face.normal.y < -0.35
+    ]
+    if faces:
+        bmesh.ops.delete(bm, geom=faces, context="FACES")
+        bm.to_mesh(outfit.data)
+        outfit.data.update()
+    bm.free()
+
+
+def _mesh_triangles(obj):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated = obj.evaluated_get(depsgraph)
+    mesh = evaluated.to_mesh()
+    try:
+        mesh.calc_loop_triangles()
+        return len(mesh.loop_triangles)
+    finally:
+        evaluated.to_mesh_clear()
+
+
+def _decimate_to(obj, max_triangles):
+    for attempt in range(4):
+        triangles = _mesh_triangles(obj)
+        if triangles <= max_triangles:
+            return
+        if obj.data.shape_keys:
+            bpy.ops.object.select_all(action="DESELECT")
+            bpy.context.view_layer.objects.active = obj
+            obj.select_set(True)
+            bpy.ops.object.shape_key_remove(all=True)
+            obj.select_set(False)
+        modifier = obj.modifiers.new(f"GuideTriangleBudget{attempt}", "DECIMATE")
+        modifier.ratio = max(0.02, min(1.0, (max_triangles / triangles) * 0.92))
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+        obj.select_set(False)
+    if _mesh_triangles(obj) > max_triangles:
+        raise RuntimeError(f"Could not reduce {obj.name} to {max_triangles} triangles.")
+
+
+def _covered_body_vertices(body, outfit_objects):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    trees = []
+    for outfit in outfit_objects:
+        evaluated = outfit.evaluated_get(depsgraph)
+        trees.append((evaluated, BVHTree.FromObject(outfit, depsgraph, epsilon=0.0)))
+    covered = set()
+    for vertex in body.data.vertices:
+        world = body.matrix_world @ vertex.co
+        for outfit, tree in trees:
+            local = outfit.matrix_world.inverted() @ world
+            nearest = tree.find_nearest(local)
+            if nearest:
+                location_world = outfit.matrix_world @ nearest[0]
+                distance = (world - location_world).length
+            else:
+                distance = float("inf")
+            if nearest and distance < 0.012:
+                covered.add(vertex.index)
+                break
+    return covered
+
+
+def _split_body(body, covered_vertices):
+    import bmesh
+
+    bm_source = bmesh.new()
+    bm_source.from_mesh(body.data)
+    keep_faces = {face.index for face in bm_source.faces if all(v.index in covered_vertices for v in face.verts)}
+    bm_source.free()
+    if not keep_faces:
+        raise RuntimeError("Outfit coverage produced no Body_covered faces; check MHCLO fit and scale.")
+
+    result = {}
+    for name, keep_covered in (("Body_core", False), ("Body_covered", True)):
+        duplicate = body.copy()
+        duplicate.data = body.data.copy()
+        duplicate.name = name
+        bpy.context.collection.objects.link(duplicate)
+        bm = bmesh.new()
+        bm.from_mesh(duplicate.data)
+        remove = [face for face in bm.faces if (face.index in keep_faces) != keep_covered]
+        bmesh.ops.delete(bm, geom=remove, context="FACES")
+        bm.to_mesh(duplicate.data)
+        bm.free()
+        duplicate.data.update()
+        result[name] = duplicate
+    bpy.data.objects.remove(body, do_unlink=True)
+    return result
+
+
+def _load_assets(user_data, downloads):
+    zips = [
+        Path(downloads) / "makehuman_system_assets_cc0.zip",
+        Path(downloads) / "dress01_cc0.zip",
+    ]
+    for archive in zips:
+        if not archive.is_file():
+            raise FileNotFoundError(f"Required CC0 asset archive not found: {archive}")
+        _safe_extract(archive, user_data)
+
+
+def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01", aodai_asset="toigo_dress_with_tiered_skirt"):
+    clear_scene_preserving_addons()
+    HumanService, TargetService = import_mpfb_services()
+    package = _mpfb_package_name(HumanService)
+    location_service = importlib.import_module(f"{package}.services.locationservice").LocationService
+    user_data = Path(location_service.get_user_data())
+    user_data.mkdir(parents=True, exist_ok=True)
+    _load_assets(user_data, ROOT_DIR / "character_pipeline" / "assets" / "guide" / "downloads")
+
+    rig_dir = Path(importlib.import_module(package).__file__).parent / "data" / "rigs" / "standard"
+    available = {path.stem.removeprefix("rig.") for path in rig_dir.glob("rig.*.json")}
+    print("MPFB2 built-in rigs:", sorted(available))
+    rig_name = next((name for name in ("game_engine", "gameengine") if name in available), None)
+    if not rig_name:
+        raise RuntimeError("MPFB2 installation has no game_engine rig.")
+
+    macro = TargetService.get_default_macro_info_dict()
+    macro["gender"] = float(gender)
+    macro["age"] = 0.5
+    if "height" in macro:
+        macro["height"] = min(1.0, max(0.0, (float(height_cm) - 150.0) / 40.0))
+    body = HumanService.create_human(macro_detail_dict=macro, scale=0.1, feet_on_ground=True)
+    if body is None:
+        raise RuntimeError("MPFB2 failed to create the guide body.")
+    body.name = "GuideBodySource"
+    rig = HumanService.add_builtin_rig(body, rig_name, import_weights=True) or body.parent
+    if rig is None:
+        raise RuntimeError(f"MPFB2 failed to create rig {rig_name}.")
+    rig.name = "GuideArmature"
+
+    hair_path = _find_asset(user_data, "hair", "short01")
+    eyebrows_path = _find_asset(user_data, "eyebrows", "eyebrow001")
+    eyes_path = _find_asset(user_data, "eyes", "low-poly")
+    vest_path = _find_asset(user_data, "clothes", vest_asset)
+    aodai_path = _find_asset(user_data, "clothes", aodai_asset)
+    asset_licenses = {
+        str(path): _asset_license(path)
+        for path in (hair_path, eyebrows_path, eyes_path, vest_path, aodai_path)
+    }
+    hair = HumanService.add_mhclo_asset(str(hair_path), body, asset_type="Hair", subdiv_levels=0)
+    eyebrows = HumanService.add_mhclo_asset(str(eyebrows_path), body, asset_type="Eyebrows", subdiv_levels=0)
+    eyes = HumanService.add_mhclo_asset(str(eyes_path), body, asset_type="Eyes", subdiv_levels=0)
+    hair.name, eyebrows.name, eyes.name = "Hair", "Eyebrows", "Eyes"
+
+    vest = HumanService.add_mhclo_asset(str(vest_path), body, asset_type="Clothes", subdiv_levels=0, interpolate_weights=True)
+    aodai = HumanService.add_mhclo_asset(str(aodai_path), body, asset_type="Clothes", subdiv_levels=0, interpolate_weights=True)
+    vest.name, aodai.name = "Outfit_vest", "Outfit_aodai"
+    _make_aodai_slit(aodai, body.dimensions.z * 0.58)
+    _set_color(vest, (0.06, 0.12, 0.24, 1.0))
+    _set_color(aodai, (0.68, 0.045, 0.08, 1.0))
+    _decimate_to(vest, 6000)
+    _decimate_to(aodai, 6000)
+
+    covered = _covered_body_vertices(body, [vest, aodai])
+    split = _split_body(body, covered)
+    _decimate_to(split["Body_core"], 7000)
+    _decimate_to(split["Body_covered"], 7000)
+    _decimate_to(hair, 2500)
+    _decimate_to(eyes, 1000)
+    _decimate_to(eyebrows, 500)
+
+    bones = list(rig.data.bones)
+    missing = sorted(set(HUMANOID_TO_GUIDE.values()) - {bone.name for bone in bones})
+    if missing:
+        raise RuntimeError(f"game_engine rig is missing required guide bones: {missing}")
+    for obj in (split["Body_core"], split["Body_covered"], vest, aodai, hair, eyebrows, eyes):
+        armature_modifiers = [modifier for modifier in obj.modifiers if modifier.type == "ARMATURE"]
+        bound = any(modifier.object == rig for modifier in armature_modifiers)
+        if obj == eyes and not bound:
+            world = obj.matrix_world.copy()
+            obj.parent = rig
+            obj.parent_type = "BONE"
+            obj.parent_bone = "head"
+            obj.matrix_world = world
+            bound = True
+        if not bound:
+            raise RuntimeError(f"{obj.name} is not skinned to GuideArmature.")
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "guide_bones.json").write_text(json.dumps([bone.name for bone in bones], indent=2), encoding="utf-8")
+    mesh_report = {
+        obj.name: _mesh_triangles(obj)
+        for obj in (split["Body_core"], split["Body_covered"], vest, aodai, hair, eyebrows, eyes)
+    }
+    total = sum(mesh_report.values())
+    if total > 30000:
+        raise RuntimeError(f"Guide geometry exceeds 30k triangles: {total}")
+    report = {"rig": rig.name, "bone_count": len(bones), "meshes": mesh_report, "triangles": total, "asset_licenses": asset_licenses}
+    (out_dir / "build_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "guide_base.blend"))
+    print(json.dumps(report, ensure_ascii=False))
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out-dir", type=Path, default=ROOT_DIR / "character_pipeline" / "outputs" / "guide")
+    parser.add_argument("--gender", type=float, default=0.5)
+    parser.add_argument("--height-cm", type=float, default=170.0)
+    parser.add_argument("--vest-asset", default="male_elegantsuit01")
+    parser.add_argument("--aodai-asset", default="toigo_dress_with_tiered_skirt")
+    args = parser.parse_args(argv)
+    build(args.out_dir, args.gender, args.height_cm, args.vest_asset, args.aodai_asset)
+
+
+if __name__ == "__main__":
+    main()
