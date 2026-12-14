@@ -4,21 +4,48 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import {
-  CLIPS,
+  CLIP_CATALOG,
+  CLIP_GROUPS,
   OUTFITS,
+  advancePlaylist,
+  appendPlaylistClip,
+  clampTextureRepeat,
+  computeCropRect,
   nextClipAfter,
+  removePlaylistAt,
   validateClips,
   visibilityFor,
 } from "./guide_state.mjs";
+
+const DRACO_PATH = "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/libs/draco/gltf/";
 
 class GuideViewer {
   constructor(section) {
     this.section = section;
     this.host = section.querySelector("#guideCanvasWrap");
     this.status = section.querySelector("#guideStatus");
+    this.clipGroupsHost = section.querySelector("#guideClipGroups");
+    this.playlistSelect = section.querySelector("#guidePlaylistSelect");
+    this.playlistItemsHost = section.querySelector("#guidePlaylistItems");
+    this.textureInput = section.querySelector("#guideTextureInput");
+    this.textureCrop = section.querySelector("#guideTextureCrop");
+    this.textureRepeat = section.querySelector("#guideTextureRepeat");
+    this.textureRepeatVal = section.querySelector("#guideTextureRepeatVal");
+    this.textureTint = section.querySelector("#guideTextureTint");
+    this.glbInput = section.querySelector("#guideGlbInput");
+    this.resetModelBtn = section.querySelector("#guideResetModelBtn");
+
     this.meshNames = [];
     this.actions = new Map();
+    this.originalMaterials = new Map();
+    this.customTexture = null;
+    this.customTextureImage = null;
+    this.modelRoot = null;
+    this.floorMesh = null;
+    this.isExternalModel = false;
     this.currentClip = null;
+    this.playlist = [];
+    this.playlistIndex = -1;
     this.loaded = false;
     this.running = false;
     this.loadStarted = false;
@@ -48,6 +75,10 @@ class GuideViewer {
     rim.position.set(-2.5, 2.5, -3.0);
     this.scene.add(rim);
 
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.set(0, 0.9, 0);
+    this.controls.enableDamping = true;
+
     this.pointerOffset = { x: 0, y: 0 };
     this.host.addEventListener("pointermove", (event) => {
       const rect = this.host.getBoundingClientRect();
@@ -62,15 +93,12 @@ class GuideViewer {
     this.eyesMesh = null;
     this.nextBlinkAt = 3.2;
     this.elapsedTime = 0;
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(0, 0.9, 0);
-    this.controls.enableDamping = true;
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.host);
     this.visibilityObserver = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) {
-        this.load();
+        this.loadDefault();
         this.start();
       } else {
         this.stop();
@@ -78,84 +106,171 @@ class GuideViewer {
     }, { threshold: 0.05 });
     this.visibilityObserver.observe(section);
 
-    section.querySelectorAll('input[name="guideOutfit"]').forEach((input) => {
-      input.addEventListener("change", () => this.setOutfit(input.value));
-    });
-    section.querySelectorAll("[data-clip]").forEach((button) => {
-      button.addEventListener("click", () => this.playClip(button.dataset.clip));
-    });
+    this._bindControls();
     this.resize();
+  }
+
+  _bindControls() {
+    this.section.querySelectorAll('input[name="guideOutfit"]').forEach((input) => {
+      input.addEventListener("change", () => {
+        this.setOutfit(input.value);
+        if (this.customTextureImage) this._applyTextureImage(this.customTextureImage);
+      });
+    });
+
+    this.textureInput?.addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        this.customTextureImage = img;
+        this._applyTextureImage(img);
+        this.setStatus(`Đã áp ảnh vải "${file.name}" lên ${this._activeOutfitKey() === "vest" ? "Vest" : "Áo dài"}.`);
+      } catch {
+        this.setStatus("Không đọc được file ảnh vải.");
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    });
+
+    this.textureCrop?.addEventListener("change", () => {
+      if (this.customTextureImage) this._applyTextureImage(this.customTextureImage);
+    });
+    this.textureRepeat?.addEventListener("input", () => {
+      const val = clampTextureRepeat(this.textureRepeat.value);
+      if (this.textureRepeatVal) this.textureRepeatVal.textContent = String(val);
+      if (this.customTexture) {
+        this.customTexture.repeat.set(val, val);
+        this.customTexture.needsUpdate = true;
+      }
+    });
+    this.textureTint?.addEventListener("input", () => {
+      if (this.customTextureImage) this._applyTextureImage(this.customTextureImage);
+    });
+    this.section.querySelector("#guideTextureResetBtn")?.addEventListener("click", () => {
+      this._resetFabricTexture();
+    });
+
+    this.section.querySelector("#guidePlaylistAddBtn")?.addEventListener("click", () => {
+      const clipKey = this.playlistSelect?.value;
+      const available = [...this.actions.keys()];
+      this.playlist = appendPlaylistClip(this.playlist, clipKey, available);
+      this._renderPlaylist();
+    });
+    this.section.querySelector("#guidePlaylistPlayBtn")?.addEventListener("click", () => {
+      if (!this.playlist.length) {
+        this.setStatus("Hãy thêm ít nhất 1 hành động vào chuỗi.");
+        return;
+      }
+      this.playlistIndex = 0;
+      this.playClip(this.playlist[0], { fromPlaylist: true });
+    });
+    this.section.querySelector("#guidePlaylistClearBtn")?.addEventListener("click", () => {
+      this.playlist = [];
+      this.playlistIndex = -1;
+      this._renderPlaylist();
+    });
+
+    this.glbInput?.addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const buffer = await file.arrayBuffer();
+        this._parseGlbBuffer(buffer, file.name);
+      } catch {
+        this.setStatus("Không đọc được file GLB từ máy.");
+      }
+    });
+    this.resetModelBtn?.addEventListener("click", () => {
+      this.loadStarted = false;
+      this.loadDefault();
+    });
+  }
+
+  _activeOutfitKey() {
+    return this.section.querySelector('input[name="guideOutfit"]:checked')?.value ?? "aodai";
+  }
+
+  _activeGarmentMeshes() {
+    const key = this._activeOutfitKey();
+    const targetName = OUTFITS[key];
+    const matches = [];
+    this.modelRoot?.traverse((obj) => {
+      if ((obj.isMesh || obj.isSkinnedMesh) && (!this.isExternalModel ? obj.name === targetName : obj.visible)) {
+        matches.push(obj);
+      }
+    });
+    return matches;
+  }
+
+  _applyTextureImage(img) {
+    const targets = this._activeGarmentMeshes();
+    if (!targets.length) return;
+    const crop = computeCropRect(img.naturalWidth || img.width, img.naturalHeight || img.height, Boolean(this.textureCrop?.checked));
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, 512, 512);
+
+    this.customTexture?.dispose();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    const rep = clampTextureRepeat(this.textureRepeat?.value ?? 2);
+    tex.repeat.set(rep, rep);
+    this.customTexture = tex;
+
+    const tint = new THREE.Color(this.textureTint?.value || "#ffffff");
+    for (const mesh of targets) {
+      if (!this.originalMaterials.has(mesh.uuid)) {
+        this.originalMaterials.set(mesh.uuid, mesh.material);
+      }
+      const baseMat = this.originalMaterials.get(mesh.uuid);
+      const cloned = Array.isArray(baseMat) ? baseMat.map((m) => m.clone()) : baseMat.clone();
+      for (const m of Array.isArray(cloned) ? cloned : [cloned]) {
+        m.map = tex;
+        if (m.color) m.color.copy(tint);
+        m.needsUpdate = true;
+      }
+      mesh.material = cloned;
+    }
+  }
+
+  _resetFabricTexture() {
+    this.customTexture?.dispose();
+    this.customTexture = null;
+    this.customTextureImage = null;
+    if (this.textureInput) this.textureInput.value = "";
+    if (this.textureTint) this.textureTint.value = "#ffffff";
+    this.modelRoot?.traverse((obj) => {
+      if ((obj.isMesh || obj.isSkinnedMesh) && this.originalMaterials.has(obj.uuid)) {
+        obj.material = this.originalMaterials.get(obj.uuid);
+      }
+    });
+    this.setStatus("Đã đặt lại màu/vải mặc định.");
   }
 
   setStatus(message) {
     this.status.textContent = message;
   }
 
-  load() {
+  loadDefault() {
     if (this.loadStarted) return;
     this.loadStarted = true;
     this.setStatus("Đang tải nhân vật…");
     const draco = new DRACOLoader();
-    draco.setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/libs/draco/gltf/");
+    draco.setDecoderPath(DRACO_PATH);
     const loader = new GLTFLoader();
     loader.setDRACOLoader(draco);
     loader.load(
       "./assets/guide/guide.glb",
       (gltf) => {
-        this.scene.add(gltf.scene);
-        this.meshNames = [];
-        gltf.scene.traverse((object) => {
-          if (object.isMesh || object.isSkinnedMesh) {
-            this.meshNames.push(object.name);
-            object.castShadow = true;
-            object.receiveShadow = true;
-            if (object.name === "Eyes") this.eyesMesh = object;
-          }
-          if (object.isBone && object.name === "head") this.headBone = object;
-        });
-        const bounds = new THREE.Box3().setFromObject(gltf.scene);
-        const floor = new THREE.Mesh(
-          new THREE.CircleGeometry(1.4, 48),
-          new THREE.ShadowMaterial({ opacity: 0.22 }),
-        );
-        floor.rotation.x = -Math.PI / 2;
-        floor.position.y = bounds.min.y;
-        floor.receiveShadow = true;
-        this.scene.add(floor);
-        const size = bounds.getSize(new THREE.Vector3());
-        const center = bounds.getCenter(new THREE.Vector3());
-        this.controls.target.copy(center);
-        const distance = Math.max(size.y, size.x, size.z) * 1.9;
-        this.camera.position.set(center.x, center.y + size.y * 0.12, center.z + distance);
-        this.camera.near = Math.max(0.01, distance / 100);
-        this.camera.far = distance * 20;
-        this.camera.updateProjectionMatrix();
-        this.controls.update();
-
-        this.mixer = new THREE.AnimationMixer(gltf.scene);
-        this.mixer.addEventListener("finished", (event) => {
-          const finishedClip = event.action.getClip().name;
-          if (this.currentClip === finishedClip && finishedClip !== "idle") {
-            this.playClip(nextClipAfter(finishedClip));
-          }
-        });
-        const clipsByName = new Map(gltf.animations.map((clip) => [clip.name, clip]));
-        for (const clipName of CLIPS) {
-          const clip = clipsByName.get(clipName);
-          if (clip) this.actions.set(clipName, this.mixer.clipAction(clip));
-        }
-        const missing = validateClips([...clipsByName.keys()]);
-        for (const button of this.section.querySelectorAll("[data-clip]")) {
-          button.disabled = missing.includes(button.dataset.clip);
-        }
-        this.section.querySelectorAll("input[name='guideOutfit']").forEach((input) => {
-          input.disabled = !this.meshNames.includes(OUTFITS[input.value]);
-        });
-        if (missing.length) this.setStatus(`Thiếu animation: ${missing.join(", ")}.`);
-        else this.setStatus("");
-        this.setOutfit(this.section.querySelector('input[name="guideOutfit"]:checked')?.value ?? "aodai");
-        this.loaded = true;
-        if (this.actions.has("idle")) this.playClip("idle");
+        this._installGltf(gltf, false, "guide.glb");
         draco.dispose();
       },
       undefined,
@@ -166,27 +281,244 @@ class GuideViewer {
     );
   }
 
+  _parseGlbBuffer(buffer, label) {
+    this.setStatus(`Đang mở ${label}…`);
+    const draco = new DRACOLoader();
+    draco.setDecoderPath(DRACO_PATH);
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(draco);
+    loader.parse(
+      buffer,
+      "",
+      (gltf) => {
+        this._installGltf(gltf, true, label);
+        draco.dispose();
+      },
+      () => {
+        draco.dispose();
+        this.setStatus(`Không parse được ${label}. Kiểm tra file GLB hợp lệ.`);
+      },
+    );
+  }
+
+  _clearPreviousModel() {
+    this._resetFabricTexture();
+    this.originalMaterials.clear();
+    if (this.modelRoot) this.scene.remove(this.modelRoot);
+    if (this.floorMesh) this.scene.remove(this.floorMesh);
+    this.actions.clear();
+    this.currentClip = null;
+    this.headBone = null;
+    this.eyesMesh = null;
+    this.playlist = [];
+    this.playlistIndex = -1;
+  }
+
+  _installGltf(gltf, external, label) {
+    this._clearPreviousModel();
+    this.isExternalModel = external;
+    this.resetModelBtn?.classList.toggle("hidden", !external);
+    this.modelRoot = gltf.scene;
+    this.scene.add(gltf.scene);
+
+    this.meshNames = [];
+    gltf.scene.traverse((object) => {
+      if (object.isMesh || object.isSkinnedMesh) {
+        this.meshNames.push(object.name);
+        object.castShadow = true;
+        object.receiveShadow = true;
+        if (object.name === "Eyes") this.eyesMesh = object;
+      }
+      if (object.isBone && object.name === "head") this.headBone = object;
+    });
+
+    const bounds = new THREE.Box3().setFromObject(gltf.scene);
+    const size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    const floor = new THREE.Mesh(
+      new THREE.CircleGeometry(Math.max(1.4, size.x * 1.4), 48),
+      new THREE.ShadowMaterial({ opacity: 0.22 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = bounds.min.y;
+    floor.receiveShadow = true;
+    this.floorMesh = floor;
+    this.scene.add(floor);
+
+    this.controls.target.copy(center);
+    const distance = Math.max(size.y, size.x, size.z, 0.5) * 1.9;
+    this.camera.position.set(center.x, center.y + size.y * 0.12, center.z + distance);
+    this.camera.near = Math.max(0.01, distance / 100);
+    this.camera.far = distance * 20;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+
+    this.mixer = new THREE.AnimationMixer(gltf.scene);
+    this.mixer.addEventListener("finished", (event) => {
+      const finishedClip = event.action.getClip().name;
+      if (this.playlistIndex >= 0 && this.currentClip === finishedClip) {
+        const step = advancePlaylist(this.playlist, this.playlistIndex);
+        if (!step.done) {
+          this.playlistIndex = step.nextIndex;
+          this.playClip(step.nextClip, { fromPlaylist: true });
+          return;
+        }
+        this.playlistIndex = -1;
+        this._renderPlaylist();
+      }
+      if (this.currentClip === finishedClip && finishedClip !== "idle") {
+        const fallback = this.actions.has("idle") ? nextClipAfter(finishedClip) : [...this.actions.keys()][0];
+        if (fallback) this.playClip(fallback);
+      }
+    });
+
+    const clipsByName = new Map(gltf.animations.map((clip) => [clip.name, clip]));
+    for (const [clipName, clip] of clipsByName.entries()) {
+      this.actions.set(clipName, this.mixer.clipAction(clip));
+    }
+
+    this._renderClipUI(clipsByName, external);
+    this._renderPlaylist();
+
+    const hasBuiltinOutfits = Object.values(OUTFITS).every((name) => this.meshNames.includes(name));
+    this.section.querySelectorAll("input[name='guideOutfit']").forEach((input) => {
+      input.disabled = !this.meshNames.includes(OUTFITS[input.value]);
+    });
+    if (hasBuiltinOutfits) {
+      this.setOutfit(this._activeOutfitKey());
+    }
+
+    if (!external) {
+      const missing = validateClips([...clipsByName.keys()]);
+      this.setStatus(missing.length ? `Thiếu animation: ${missing.join(", ")}.` : "");
+    } else {
+      this.setStatus(`Đã mở ${label} (${clipsByName.size} animation).`);
+    }
+
+    this.loaded = true;
+    const firstClip = this.actions.has("idle") ? "idle" : [...this.actions.keys()][0];
+    if (firstClip) this.playClip(firstClip);
+  }
+
+  _renderClipUI(clipsByName, external) {
+    if (!this.clipGroupsHost) return;
+    this.clipGroupsHost.innerHTML = "";
+    const options = [];
+
+    if (!external) {
+      for (const groupName of CLIP_GROUPS) {
+        const groupClips = CLIP_CATALOG.filter((item) => item.group === groupName && clipsByName.has(item.key));
+        if (!groupClips.length) continue;
+        const row = document.createElement("div");
+        row.className = "guide-clip-group";
+        const title = document.createElement("span");
+        title.className = "guide-group-title";
+        title.textContent = groupName;
+        const btns = document.createElement("div");
+        btns.className = "guide-actions";
+        for (const item of groupClips) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-small btn-secondary";
+          btn.dataset.clip = item.key;
+          btn.textContent = item.label;
+          btn.addEventListener("click", () => {
+            this.playlistIndex = -1;
+            this._renderPlaylist();
+            this.playClip(item.key);
+          });
+          btns.appendChild(btn);
+          options.push({ key: item.key, label: item.label });
+        }
+        row.append(title, btns);
+        this.clipGroupsHost.appendChild(row);
+      }
+    } else {
+      const row = document.createElement("div");
+      row.className = "guide-clip-group";
+      const btns = document.createElement("div");
+      btns.className = "guide-actions";
+      for (const clipName of clipsByName.keys()) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-small btn-secondary";
+        btn.dataset.clip = clipName;
+        btn.textContent = clipName;
+        btn.addEventListener("click", () => {
+          this.playlistIndex = -1;
+          this._renderPlaylist();
+          this.playClip(clipName);
+        });
+        btns.appendChild(btn);
+        options.push({ key: clipName, label: clipName });
+      }
+      row.appendChild(btns);
+      this.clipGroupsHost.appendChild(row);
+    }
+
+    if (this.playlistSelect) {
+      this.playlistSelect.innerHTML = "";
+      for (const opt of options) {
+        const el = document.createElement("option");
+        el.value = opt.key;
+        el.textContent = opt.label;
+        this.playlistSelect.appendChild(el);
+      }
+    }
+  }
+
+  _renderPlaylist() {
+    if (!this.playlistItemsHost) return;
+    this.playlistItemsHost.innerHTML = "";
+    if (!this.playlist.length) {
+      const hint = document.createElement("span");
+      hint.className = "hint";
+      hint.textContent = "Chưa có chuỗi hành động. Chọn clip ở trên rồi bấm + Thêm.";
+      this.playlistItemsHost.appendChild(hint);
+      return;
+    }
+    const labelMap = new Map(CLIP_CATALOG.map((c) => [c.key, c.label]));
+    this.playlist.forEach((clipKey, index) => {
+      const chip = document.createElement("span");
+      chip.className = `guide-playlist-chip${index === this.playlistIndex ? " running" : ""}`;
+      chip.textContent = `${index + 1}. ${labelMap.get(clipKey) ?? clipKey}`;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.title = "Xóa";
+      rm.addEventListener("click", () => {
+        this.playlist = removePlaylistAt(this.playlist, index);
+        if (this.playlistIndex >= this.playlist.length) this.playlistIndex = -1;
+        this._renderPlaylist();
+      });
+      chip.appendChild(rm);
+      this.playlistItemsHost.appendChild(chip);
+    });
+  }
+
   setOutfit(key) {
-    if (!this.meshNames.length) return;
+    if (!this.meshNames.length || this.isExternalModel) return;
     const visibility = visibilityFor(key, this.meshNames);
-    this.scene.traverse((object) => {
+    this.modelRoot?.traverse((object) => {
       if (Object.hasOwn(visibility, object.name)) object.visible = visibility[object.name];
     });
   }
 
-  playClip(name) {
+  playClip(name, { fromPlaylist = false } = {}) {
     if (!this.loaded || !this.actions.has(name)) return;
     const previous = this.currentClip && this.actions.get(this.currentClip);
     const next = this.actions.get(name);
     if (previous && previous !== next) previous.fadeOut(0.3);
+    const shouldLoop = !fromPlaylist && (name === "idle" || name === "sit_idle");
     next.reset();
-    next.setLoop(name === "idle" ? THREE.LoopRepeat : THREE.LoopOnce, name === "idle" ? Infinity : 1);
-    next.clampWhenFinished = name !== "idle";
+    next.setLoop(shouldLoop ? THREE.LoopRepeat : THREE.LoopOnce, shouldLoop ? Infinity : 1);
+    next.clampWhenFinished = !shouldLoop;
     next.fadeIn(0.3).play();
     this.currentClip = name;
     this.section.querySelectorAll("[data-clip]").forEach((button) => {
       button.classList.toggle("active", button.dataset.clip === name);
     });
+    if (fromPlaylist) this._renderPlaylist();
   }
 
   resize() {

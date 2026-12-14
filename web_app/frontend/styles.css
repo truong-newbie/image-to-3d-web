@@ -1032,3 +1032,27 @@ body {
 .drive-export-status.error { color: #b91c1c; }
 .drive-link { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 9px; min-width: 0; }
 .drive-link a { min-width: 0; overflow-wrap: anywhere; font-size: 0.82rem; }
+
+.guide-section { margin-top: 18px; }
+.guide-canvas { height: 480px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: #f3f6fb; }
+.guide-canvas canvas { width: 100%; height: 100%; display: block; }
+.guide-controls { margin-top: 12px; display: grid; gap: 12px; }
+.guide-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.guide-controls fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px 8px; display: flex; gap: 12px; align-items: center; }
+.guide-controls legend { font-size: 0.8rem; color: var(--muted); padding: 0 4px; }
+.guide-model-io, .guide-fabric-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.guide-file-btn { cursor: pointer; display: inline-flex; align-items: center; }
+.guide-check, .guide-range, .guide-tint { display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem; color: var(--text); }
+.guide-range input { width: 90px; }
+.guide-clip-groups { display: grid; gap: 8px; }
+.guide-clip-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.guide-group-title { font-size: 0.78rem; font-weight: 700; color: var(--muted); min-width: 112px; }
+.guide-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.guide-actions .btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+.guide-playlist-bar { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: #f8fafc; display: grid; gap: 8px; }
+.guide-playlist-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.guide-playlist-controls select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.84rem; background: #fff; }
+.guide-playlist-items { display: flex; flex-wrap: wrap; gap: 6px; min-height: 24px; align-items: center; }
+.guide-playlist-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 999px; background: #e2e8f0; font-size: 0.78rem; font-weight: 600; }
+.guide-playlist-chip.running { background: var(--primary); color: #fff; }
+.guide-playlist-chip button { border: none; background: transparent; cursor: pointer; color: inherit; font-weight: 700; padding: 0 2px; }

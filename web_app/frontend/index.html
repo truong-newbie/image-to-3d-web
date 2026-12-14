@@ -332,19 +332,55 @@
     <section id="guideSection" class="card guide-section">
       <div class="panel-header-row">
         <h2 class="panel-title">3. Hướng dẫn viên 3D</h2>
+        <div class="guide-model-io">
+          <label class="btn btn-small btn-secondary guide-file-btn">
+            Mở .glb từ máy
+            <input id="guideGlbInput" type="file" accept=".glb,.gltf" hidden />
+          </label>
+          <button id="guideResetModelBtn" class="btn btn-small btn-secondary hidden" type="button">Về mặc định</button>
+        </div>
       </div>
       <div id="guideCanvasWrap" class="guide-canvas" aria-label="Mô hình hướng dẫn viên 3D"></div>
       <div class="guide-controls">
-        <fieldset>
-          <legend>Trang phục</legend>
-          <label><input type="radio" name="guideOutfit" value="aodai" checked /> Áo dài</label>
-          <label><input type="radio" name="guideOutfit" value="vest" /> Vest</label>
-        </fieldset>
-        <div class="guide-actions" aria-label="Animation hướng dẫn viên">
-          <button class="btn btn-secondary" type="button" data-clip="idle">Đứng</button>
-          <button class="btn btn-secondary" type="button" data-clip="greet">Chào</button>
-          <button class="btn btn-secondary" type="button" data-clip="wave">Vẫy tay</button>
-          <button class="btn btn-secondary" type="button" data-clip="point">Chỉ tay</button>
+        <div class="guide-row">
+          <fieldset>
+            <legend>Phom trang phục</legend>
+            <label><input type="radio" name="guideOutfit" value="aodai" checked /> Áo dài</label>
+            <label><input type="radio" name="guideOutfit" value="vest" /> Vest</label>
+          </fieldset>
+          <div class="guide-fabric-bar">
+            <label class="btn btn-small btn-secondary guide-file-btn">
+              Áp ảnh vải / áo
+              <input id="guideTextureInput" type="file" accept="image/*" hidden />
+            </label>
+            <label class="guide-check"><input id="guideTextureCrop" type="checkbox" checked /> Cắt tâm vải (60%)</label>
+            <label class="guide-range">
+              Lặp <span id="guideTextureRepeatVal">2</span>x
+              <input id="guideTextureRepeat" type="range" min="1" max="8" step="0.5" value="2" />
+            </label>
+            <label class="guide-tint">
+              Màu pha
+              <input id="guideTextureTint" type="color" value="#ffffff" />
+            </label>
+            <button id="guideTextureResetBtn" class="btn btn-small btn-secondary" type="button">Đặt lại vải</button>
+          </div>
+        </div>
+        <div id="guideClipGroups" class="guide-clip-groups" aria-label="Animation hướng dẫn viên">
+          <div class="guide-actions">
+            <button class="btn btn-secondary" type="button" data-clip="idle">Đứng</button>
+            <button class="btn btn-secondary" type="button" data-clip="greet">Nói chuyện</button>
+            <button class="btn btn-secondary" type="button" data-clip="wave">Đi trang trọng</button>
+            <button class="btn btn-secondary" type="button" data-clip="point">Chỉ / Tương tác</button>
+          </div>
+        </div>
+        <div class="guide-playlist-bar">
+          <div class="guide-playlist-controls">
+            <select id="guidePlaylistSelect" aria-label="Chọn hành động thêm vào chuỗi"></select>
+            <button id="guidePlaylistAddBtn" class="btn btn-small btn-secondary" type="button">+ Thêm vào chuỗi</button>
+            <button id="guidePlaylistPlayBtn" class="btn btn-small btn-primary" type="button">▶ Chạy chuỗi</button>
+            <button id="guidePlaylistClearBtn" class="btn btn-small btn-secondary" type="button">Xóa chuỗi</button>
+          </div>
+          <div id="guidePlaylistItems" class="guide-playlist-items"></div>
         </div>
       </div>
       <p id="guideStatus" class="studio-hint" role="status" aria-live="polite">Nhân vật sẽ tải khi bạn cuộn tới đây.</p>
