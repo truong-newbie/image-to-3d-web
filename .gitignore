@@ -409,3 +409,10 @@ __pycache__/
 *.pyc
 .env
 
+# Keep the guide asset license in source control; keep its downloaded archives local.
+!character_pipeline/assets/
+character_pipeline/assets/*
+!character_pipeline/assets/guide/
+character_pipeline/assets/guide/*
+!character_pipeline/assets/guide/LICENSES.md
+
