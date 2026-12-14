@@ -165,6 +165,28 @@ def _covered_body_vertices(body, outfit_objects):
     return covered
 
 
+def _bone_covered_vertices(body):
+    covered_bones = {
+        "hips",
+        "spine",
+        "chest",
+        "upper_chest",
+        "upper_leg_l",
+        "upper_leg_r",
+        "lower_leg_l",
+        "lower_leg_r",
+    }
+    group_names = {group.index: group.name for group in body.vertex_groups}
+    covered = set()
+    for vertex in body.data.vertices:
+        if not vertex.groups:
+            continue
+        dominant = max(vertex.groups, key=lambda g: g.weight)
+        if dominant.weight > 0.25 and group_names.get(dominant.group) in covered_bones:
+            covered.add(vertex.index)
+    return covered
+
+
 def _split_body(body, covered_vertices):
     import bmesh
 
@@ -233,6 +255,7 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
     if rig is None:
         raise RuntimeError(f"MPFB2 failed to create rig {rig_name}.")
     rig.name = "GuideArmature"
+    initial_mask_names = {mod.name for mod in body.modifiers if mod.type == "MASK"}
 
     hair_path = _find_asset(user_data, "hair", "short01")
     eyebrows_path = _find_asset(user_data, "eyebrows", "eyebrow001")
@@ -258,9 +281,11 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
         shoes = HumanService.add_mhclo_asset(str(shoes_path), body, asset_type="Clothes", subdiv_levels=0, interpolate_weights=True)
         shoes.name = "Shoes"
         _set_color(shoes, (0.04, 0.035, 0.035, 1.0), clear_image_links=True)
+        _offset_surface(shoes, strength=0.008)
         _decimate_to(shoes, 1800)
 
     _offset_surface(hair, strength=0.006)
+    _offset_surface(vest, strength=0.008)
     _set_color(hair, (0.03, 0.025, 0.025, 1.0), clear_image_links=True)
     _set_color(vest, (0.06, 0.12, 0.24, 1.0), clear_image_links=False)
     _set_color(aodai, (0.62, 0.04, 0.07, 1.0), clear_image_links=True)
@@ -268,12 +293,21 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
     _decimate_to(aodai, 8000)
 
     _set_color(body, (0.46, 0.26, 0.17, 1.0), clear_image_links=True)
-    # Remove MPFB2 auto-generated MASK modifiers so sleeveless Aodai never hides upper arms.
+    # Remove only outfit-added MASK modifiers (keep MPFB2's initial Hide helpers mask).
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = body
+    body.select_set(True)
     for mod in list(body.modifiers):
         if mod.type == "MASK":
-            body.modifiers.remove(mod)
-    # Use intersection of Vest & Aodai coverage so sleeveless Aodai keeps bare arms visible.
-    covered = _covered_body_vertices(body, [vest]) & _covered_body_vertices(body, [aodai])
+            if mod.name in initial_mask_names:
+                bpy.ops.object.modifier_apply(modifier=mod.name)
+            else:
+                body.modifiers.remove(mod)
+    body.select_set(False)
+    # Put torso/legs + vest/aodai intersection + shoe-covered feet into Body_covered so Body_core keeps bare arms.
+    covered = (_covered_body_vertices(body, [vest]) & _covered_body_vertices(body, [aodai])) | _bone_covered_vertices(body)
+    if shoes is not None:
+        covered |= _covered_body_vertices(body, [shoes])
     split = _split_body(body, covered)
     _decimate_to(split["Body_core"], 8500)
     _decimate_to(split["Body_covered"], 4500)
