@@ -279,6 +279,8 @@ def build_gender(
         if track.strips and track.strips[0].action is not None
     }
     _render_gender_previews(rig, actions, out_dir, gender=gender, outfits_dir=outfits_dir)
+    bone_count = len(rig.data.bones)
+    clip_names = sorted(actions.keys())
 
     export_guide.export(anim_blend, out_dir, prefix=f"guide_{gender}", export_morph=True)
 
@@ -288,10 +290,10 @@ def build_gender(
         "license": "VRoid Sample (commercialUsage=Allow, allowedUser=Everyone)",
         "total_triangles": total_tris,
         "triangles": triangle_breakdown,
-        "bone_count": len(rig.data.bones),
+        "bone_count": bone_count,
         "glb_bytes": (out_dir / f"guide_{gender}.glb").stat().st_size,
         "vrm_bytes": (out_dir / f"guide_{gender}.vrm").stat().st_size,
-        "clips": sorted(actions.keys()),
+        "clips": clip_names,
     }
     (out_dir / f"build_report_{gender}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
