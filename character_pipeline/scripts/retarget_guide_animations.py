@@ -63,6 +63,29 @@ def _source_action_for(name, actions):
     return None
 
 
+def _anatomical_world_dir(arm_rot, bone):
+    """Infer limb direction from joint->child head so glTF stub tails never flip limbs 180 deg."""
+    children = list(bone.children)
+    if not children:
+        return None
+    name_low = bone.name.lower()
+    if any(k in name_low for k in ("hips", "pelvis", "root")):
+        preferred = next((c for c in children if "spine" in c.name.lower()), None)
+    elif any(k in name_low for k in ("chest", "spine_03", "upperchest")):
+        preferred = next((c for c in children if any(k in c.name.lower() for k in ("neck", "upperchest", "chest", "spine"))), None)
+    elif "hand" in name_low:
+        preferred = next((c for c in children if "middle_01" in c.name or "Middle1" in c.name), None)
+    else:
+        preferred = None
+    if preferred is None:
+        preferred = next(
+            (c for c in children if not any(f in c.name for f in ("thumb_", "index_", "middle_", "ring_", "pinky_", "Thumb", "Index", "Middle", "Ring", "Little"))),
+            children[0],
+        )
+    delta = arm_rot @ (preferred.head_local - bone.head_local)
+    return delta.normalized() if delta.length > 1e-4 else None
+
+
 def _retarget_action(source_rig, source_action, target_rig, mapping, action_name, fps=30):
     source_rig.animation_data_create().action = source_action
     target_rig.animation_data_create().action = None
@@ -90,16 +113,18 @@ def _retarget_action(source_rig, source_action, target_rig, mapping, action_name
     source_pose = source_rig.pose.bones
     previous_quaternions = {}
     src_arm_rot = source_rig.matrix_world.to_3x3().normalized()
-    dst_arm_rot_inv = target_rig.matrix_world.to_3x3().normalized().inverted()
+    dst_arm_rot = target_rig.matrix_world.to_3x3().normalized()
 
-    # Precompute constant T-to-A + local bone-roll offset per bone so elbows/wrists never twist.
+    # Precompute constant T-to-A + local bone-roll offset in world space so glTF/VRM rigs never flip limbs.
     roll_offsets = {}
     for source_name, target_name in bone_pairs:
-        src_rest_w = src_arm_rot @ source_rig.data.bones[source_name].matrix_local.to_3x3().normalized()
-        dst_rest_w = dst_arm_rot_inv @ target_rig.data.bones[target_name].matrix_local.to_3x3().normalized()
-        src_rest_dir = (src_rest_w @ Vector((0.0, 1.0, 0.0))).normalized()
-        dst_rest_dir = (dst_rest_w @ Vector((0.0, 1.0, 0.0))).normalized()
-        t_to_a = src_rest_dir.rotation_difference(dst_rest_dir).to_matrix()
+        src_bone = source_rig.data.bones[source_name]
+        dst_bone = target_rig.data.bones[target_name]
+        src_rest_w = src_arm_rot @ src_bone.matrix_local.to_3x3().normalized()
+        dst_rest_w = dst_arm_rot @ dst_bone.matrix_local.to_3x3().normalized()
+        src_dir = _anatomical_world_dir(src_arm_rot, src_bone)
+        dst_dir = _anatomical_world_dir(dst_arm_rot, dst_bone)
+        t_to_a = src_dir.rotation_difference(dst_dir).to_matrix() if (src_dir and dst_dir) else Matrix.Identity(3)
         roll_offsets[target_name] = (t_to_a @ src_rest_w).inverted() @ dst_rest_w
 
     for frame in range(start, frame_end + 1, 2):
@@ -110,8 +135,8 @@ def _retarget_action(source_rig, source_action, target_rig, mapping, action_name
             src_pose_bone = source_pose[source_name]
             dst_pose_bone = target_pose[target_name]
 
-            src_cur_w = dst_arm_rot_inv @ (src_arm_rot @ src_pose_bone.matrix.to_3x3().normalized())
-            desired = (src_cur_w @ roll_offsets[target_name]).to_quaternion().normalized()
+            src_cur_w = src_arm_rot @ src_pose_bone.matrix.to_3x3().normalized()
+            desired_w = src_cur_w @ roll_offsets[target_name]
 
             parent = dst_bone.parent
             if parent:
@@ -120,9 +145,10 @@ def _retarget_action(source_rig, source_action, target_rig, mapping, action_name
                 parent_basis = parent_pose @ parent_rest.inverted() @ dst_bone.matrix_local
             else:
                 parent_basis = dst_bone.matrix_local
+            parent_basis_w = dst_arm_rot @ parent_basis.to_3x3().normalized()
             dst_pose_bone.rotation_mode = "QUATERNION"
             dst_pose_bone.location = (0.0, 0.0, 0.0)
-            quaternion = (parent_basis.to_3x3().inverted() @ desired.to_matrix()).to_quaternion().normalized()
+            quaternion = (parent_basis_w.inverted() @ desired_w).to_quaternion().normalized()
             previous = previous_quaternions.get(target_name)
             if previous is not None and quaternion.dot(previous) < 0:
                 quaternion = Quaternion(tuple(-value for value in quaternion))

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import urllib.request
 from pathlib import Path
 
 import bpy  # type: ignore
-from mathutils import Vector  # type: ignore
+from mathutils import Euler, Vector  # type: ignore
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
@@ -257,6 +258,11 @@ def build_gender(
             world = obj.matrix_world.copy()
             obj.parent = rig
             obj.matrix_world = world
+
+    # VRM 0.x models face -Z in glTF (+Y in Blender); rotate 180 deg so front faces -Y camera & UAL rig.
+    rig.rotation_mode = "XYZ"
+    rig.rotation_euler = Euler((0.0, 0.0, math.pi), "XYZ")
+    bpy.context.view_layer.update()
 
     _tune_materials()
 
