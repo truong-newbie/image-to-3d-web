@@ -187,12 +187,33 @@ def _bone_covered_vertices(body):
     return covered
 
 
-def _split_body(body, covered_vertices):
+def _hidden_by_masks(body):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated = body.evaluated_get(depsgraph)
+    mesh = evaluated.to_mesh()
+    try:
+        kept_coords = {(round(v.co.x, 5), round(v.co.y, 5), round(v.co.z, 5)) for v in mesh.vertices}
+    finally:
+        evaluated.to_mesh_clear()
+    return {
+        v.index
+        for v in body.data.vertices
+        if (round(v.co.x, 5), round(v.co.y, 5), round(v.co.z, 5)) not in kept_coords
+    }
+
+
+def _split_body(body, covered_vertices, hidden_vertices=None):
     import bmesh
 
+    hidden = hidden_vertices or set()
     bm_source = bmesh.new()
     bm_source.from_mesh(body.data)
-    keep_faces = {face.index for face in bm_source.faces if all(v.index in covered_vertices for v in face.verts)}
+    hidden_faces = {face.index for face in bm_source.faces if any(v.index in hidden for v in face.verts)}
+    keep_faces = {
+        face.index
+        for face in bm_source.faces
+        if face.index not in hidden_faces and all(v.index in covered_vertices for v in face.verts)
+    }
     bm_source.free()
     if not keep_faces:
         raise RuntimeError("Outfit coverage produced no Body_covered faces; check MHCLO fit and scale.")
@@ -205,7 +226,7 @@ def _split_body(body, covered_vertices):
         bpy.context.collection.objects.link(duplicate)
         bm = bmesh.new()
         bm.from_mesh(duplicate.data)
-        remove = [face for face in bm.faces if (face.index in keep_faces) != keep_covered]
+        remove = [face for face in bm.faces if face.index in hidden_faces or (face.index in keep_faces) != keep_covered]
         bmesh.ops.delete(bm, geom=remove, context="FACES")
         bm.to_mesh(duplicate.data)
         bm.free()
@@ -293,22 +314,19 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
     _decimate_to(aodai, 8000)
 
     _set_color(body, (0.46, 0.26, 0.17, 1.0), clear_image_links=True)
-    # Remove only outfit-added MASK modifiers (keep MPFB2's initial Hide helpers mask).
-    bpy.ops.object.select_all(action="DESELECT")
-    bpy.context.view_layer.objects.active = body
-    body.select_set(True)
+    # Remove only outfit-added MASK modifiers first, evaluate MPFB2's Hide helpers mask, then remove it too.
+    for mod in list(body.modifiers):
+        if mod.type == "MASK" and mod.name not in initial_mask_names:
+            body.modifiers.remove(mod)
+    hidden_helpers = _hidden_by_masks(body)
     for mod in list(body.modifiers):
         if mod.type == "MASK":
-            if mod.name in initial_mask_names:
-                bpy.ops.object.modifier_apply(modifier=mod.name)
-            else:
-                body.modifiers.remove(mod)
-    body.select_set(False)
+            body.modifiers.remove(mod)
     # Put torso/legs + vest/aodai intersection + shoe-covered feet into Body_covered so Body_core keeps bare arms.
     covered = (_covered_body_vertices(body, [vest]) & _covered_body_vertices(body, [aodai])) | _bone_covered_vertices(body)
     if shoes is not None:
         covered |= _covered_body_vertices(body, [shoes])
-    split = _split_body(body, covered)
+    split = _split_body(body, covered, hidden_vertices=hidden_helpers)
     _decimate_to(split["Body_core"], 8500)
     _decimate_to(split["Body_covered"], 4500)
     _decimate_to(hair, 2500)
