@@ -1,0 +1,46 @@
+{
+  "presets": [
+    {
+      "id": "keep",
+      "label": "Giữ nguyên tóc gốc",
+      "gender": "any",
+      "image": null,
+      "preview": null
+    },
+    {
+      "id": "long_straight",
+      "label": "Tóc dài suôn thẳng (Nữ)",
+      "gender": "female",
+      "image": "long_straight.png",
+      "preview": "./assets/hair_presets/long_straight.png"
+    },
+    {
+      "id": "classic_bun",
+      "label": "Tóc búi cổ điển (Nữ)",
+      "gender": "female",
+      "image": "classic_bun.png",
+      "preview": "./assets/hair_presets/classic_bun.png"
+    },
+    {
+      "id": "shoulder_bob",
+      "label": "Tóc bob ngang vai (Nữ)",
+      "gender": "female",
+      "image": "shoulder_bob.png",
+      "preview": "./assets/hair_presets/shoulder_bob.png"
+    },
+    {
+      "id": "short_male_neat",
+      "label": "Tóc ngắn gọn (Nam)",
+      "gender": "male",
+      "image": "short_male_neat.png",
+      "preview": "./assets/hair_presets/short_male_neat.png"
+    },
+    {
+      "id": "side_part_male",
+      "label": "Tóc rẽ ngôi 7/3 (Nam)",
+      "gender": "male",
+      "image": "side_part_male.png",
+      "preview": "./assets/hair_presets/side_part_male.png"
+    }
+  ]
+}
