@@ -4,6 +4,7 @@ import os
 os.environ.setdefault("ATTN_BACKEND", "xformers")
 os.environ.setdefault("SPCONV_ALGO", "native")
 
+import asyncio
 import gc
 import io
 import queue
@@ -39,6 +40,8 @@ OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_FORMATS = {"glb", "stl", "obj", "ply"}
 VALID_GARMENT_MODES = {"", "hunyuan", "trellis_mv"}
+MIRROR_ID_RE = re.compile(r"^mirror_[a-f0-9]{10}$")
+tryon_lock = threading.Lock()
 MEDIA_TYPES = {
     "glb": "model/gltf-binary",
     "stl": "model/stl",
@@ -81,11 +84,14 @@ def _run_fashn_tryon_image(
     gender: str,
     category: str,
     job_dir: Path,
+    person_path: Optional[Path] = None,
+    seed: int = 42,
 ) -> Path:
-    """Dress the built-in canonical person template with `garment_path` and save 1024px RGBA."""
+    """Dress either `person_path` or the built-in template with `garment_path` and save 1024px RGBA."""
     from character_pipeline.static_garment_3d import prepare_square_rgba, resolve_person_template
 
     rgba_path = job_dir / "char_custom_rgba.png"
+    target_person = Path(person_path) if person_path is not None else resolve_person_template(gender)
     weights_dir = Path(
         os.environ.get(
             "FASHN_WEIGHTS_DIR",
@@ -95,7 +101,7 @@ def _run_fashn_tryon_image(
     try:
         from fashn_vton import TryOnPipeline  # type: ignore
 
-        person_img = Image.open(resolve_person_template(gender)).convert("RGB")
+        person_img = Image.open(target_person).convert("RGB")
         garment_img = Image.open(garment_path).convert("RGB")
         vton = TryOnPipeline(weights_dir=str(weights_dir))
         dressed_rgb = vton(
@@ -103,7 +109,7 @@ def _run_fashn_tryon_image(
             garment_image=garment_img,
             category=category,
             num_timesteps=20,
-            seed=42,
+            seed=int(seed),
         ).images[0]
         del vton
         gc.collect()
@@ -119,16 +125,74 @@ def _run_fashn_tryon_image(
         script = (
             "from pathlib import Path; from PIL import Image; "
             "from fashn_vton import TryOnPipeline; "
-            "from character_pipeline.static_garment_3d import prepare_square_rgba, resolve_person_template; "
+            "from character_pipeline.static_garment_3d import prepare_square_rgba; "
             f"vton = TryOnPipeline(weights_dir={str(weights_dir)!r}); "
-            f"p = Image.open(resolve_person_template({gender!r})).convert('RGB'); "
+            f"p = Image.open({str(target_person)!r}).convert('RGB'); "
             f"g = Image.open({str(garment_path)!r}).convert('RGB'); "
-            f"img = vton(person_image=p, garment_image=g, category={category!r}, num_timesteps=20, seed=42).images[0]; "
+            f"img = vton(person_image=p, garment_image=g, category={category!r}, num_timesteps=20, seed={int(seed)}).images[0]; "
             f"img.save({str(job_dir / 'char_custom.png')!r}); "
             f"prepare_square_rgba(img, size=1024).save({str(rgba_path)!r})"
         )
         subprocess.run([fashn_py, "-c", script], cwd=str(TRELLIS_ROOT), check=True)
         return rgba_path
+
+
+async def _read_validated_image_upload(up: UploadFile, label: str) -> Image.Image:
+    """Validate byte size, pixel count, and Pillow integrity for an uploaded image."""
+    raw_bytes = await up.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"{label} vượt quá giới hạn 10 MB.")
+    try:
+        img = Image.open(io.BytesIO(raw_bytes))
+        if img.width * img.height > MAX_IMAGE_PIXELS:
+            raise HTTPException(status_code=413, detail=f"{label} vượt quá giới hạn 20 megapixel.")
+        img.verify()
+        img = Image.open(io.BytesIO(raw_bytes))
+        img.load()
+        return img
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"{label} ({up.filename}) không hợp lệ: {exc}") from exc
+
+
+def _run_mirror_2d_pipeline(
+    garment_path: Path,
+    mirror_dir: Path,
+    person_path: Optional[Path],
+    gender: str,
+    category: str,
+    hair_id: str,
+    seed: int,
+) -> dict:
+    """Run optional HairFastGAN preset hair transfer + FASHN VTON sequentially for /tryon-2d."""
+    from character_pipeline.virtual_mirror_2d import run_virtual_mirror_2d
+
+    def _vton_via_env(dressed_head_person: Image.Image, _garment: Image.Image, cat: str) -> Image.Image:
+        staged_person = mirror_dir / "mirror_person_ready.png"
+        dressed_head_person.convert("RGB").save(staged_person)
+        _run_fashn_tryon_image(
+            garment_path=garment_path,
+            gender=gender,
+            category=cat,
+            job_dir=mirror_dir,
+            person_path=staged_person,
+            seed=seed,
+        )
+        with Image.open(mirror_dir / "char_custom.png") as out_img:
+            return out_img.convert("RGB")
+
+    with tryon_lock:
+        return run_virtual_mirror_2d(
+            garment_path=garment_path,
+            out_dir=mirror_dir,
+            person_path=person_path,
+            gender=gender,
+            category=category,
+            hair_id=hair_id,
+            seed=seed,
+            vton_fn=_vton_via_env,
+        )
 
 
 def _load_zero123_pipeline():
@@ -166,15 +230,23 @@ def _process_garment_job(task: dict) -> None:
     seed = int(task.get("seed", 1))
     multi_algo = task.get("multi_algo", "stochastic")
 
-    garment_path = next(
-        (p for p in sorted(job_dir.iterdir()) if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}),
-        None,
-    )
-    if garment_path is None:
-        raise RuntimeError("Không tìm thấy ảnh trang phục đầu vào.")
+    prebuilt_rgba = task.get("prebuilt_rgba")
+    if prebuilt_rgba and Path(prebuilt_rgba).is_file():
+        rgba_path = Path(prebuilt_rgba)
+        garment_path = next(
+            (p for p in sorted(job_dir.iterdir()) if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}),
+            rgba_path,
+        )
+    else:
+        garment_path = next(
+            (p for p in sorted(job_dir.iterdir()) if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}),
+            None,
+        )
+        if garment_path is None:
+            raise RuntimeError("Không tìm thấy ảnh trang phục đầu vào.")
 
-    _update_job(job_id, status="processing", step="Đang thử đồ lên người mẫu (FASHN VTON)...")
-    rgba_path = _run_fashn_tryon_image(garment_path, gender, category, job_dir)
+        _update_job(job_id, status="processing", step="Đang thử đồ lên người mẫu (FASHN VTON)...")
+        rgba_path = _run_fashn_tryon_image(garment_path, gender, category, job_dir)
     if _cancel_requested(job_id):
         return
 
@@ -347,6 +419,14 @@ def _cleanup_expired_jobs(now: Optional[float] = None) -> None:
     for job_id in expired:
         shutil.rmtree(OUTPUT_ROOT / job_id, ignore_errors=True)
 
+    for mirror_dir in OUTPUT_ROOT.glob("mirror_*"):
+        if mirror_dir.is_dir():
+            try:
+                if mirror_dir.stat().st_mtime < cutoff:
+                    shutil.rmtree(mirror_dir, ignore_errors=True)
+            except OSError:
+                pass
+
 
 def _cleanup_loop() -> None:
     while not cleanup_stop.wait(CLEANUP_INTERVAL_SECONDS):
@@ -421,6 +501,87 @@ def health() -> dict:
     }
 
 
+@app.get("/hair-presets")
+def get_hair_presets() -> dict:
+    from character_pipeline.virtual_mirror_2d import list_hair_presets
+
+    return {"presets": list_hair_presets()}
+
+
+@app.post("/tryon-2d")
+async def create_tryon_2d(
+    garment_image: UploadFile = File(...),
+    person_image: Optional[UploadFile] = File(None),
+    model_gender: str = Form("female"),
+    garment_category: str = Form("one-pieces"),
+    hair_id: str = Form("keep"),
+    seed: int = Form(42),
+) -> dict:
+    from character_pipeline.static_garment_3d import validate_static_garment_args
+    from character_pipeline.virtual_mirror_2d import resolve_hair_preset
+
+    normalized_gender = str(model_gender or "female").strip().lower()
+    normalized_category = str(garment_category or "one-pieces").strip().lower()
+    normalized_hair = str(hair_id or "keep").strip().lower()
+    try:
+        validate_static_garment_args(normalized_gender, normalized_category, "trellis_mv")
+        resolve_hair_preset(normalized_hair)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    garment_pil = await _read_validated_image_upload(garment_image, "Ảnh trang phục")
+    person_pil = await _read_validated_image_upload(person_image, "Ảnh người") if person_image is not None else None
+
+    _cleanup_expired_jobs()
+    mirror_id = f"mirror_{uuid.uuid4().hex[:10]}"
+    mirror_dir = OUTPUT_ROOT / mirror_id
+    mirror_dir.mkdir(parents=True, exist_ok=True)
+    garment_path = mirror_dir / "garment.png"
+    garment_pil.save(garment_path, format="PNG")
+    person_path: Optional[Path] = None
+    if person_pil is not None:
+        person_path = mirror_dir / "person.png"
+        person_pil.save(person_path, format="PNG")
+
+    t0 = time.perf_counter()
+    try:
+        report = await asyncio.to_thread(
+            _run_mirror_2d_pipeline,
+            garment_path,
+            mirror_dir,
+            person_path,
+            normalized_gender,
+            normalized_category,
+            normalized_hair,
+            int(seed),
+        )
+    except Exception as exc:
+        shutil.rmtree(mirror_dir, ignore_errors=True)
+        raise HTTPException(status_code=500, detail=f"Thử đồ / đổi tóc 2D thất bại: {exc}") from exc
+
+    return {
+        "mirror_id": mirror_id,
+        "image_url": f"/tryon-2d/{mirror_id}/image",
+        "rgba_url": f"/tryon-2d/{mirror_id}/rgba",
+        "hair_id": report.get("hair_id", normalized_hair),
+        "hair_applied": bool(report.get("hair_applied")),
+        "elapsed_s": round(time.perf_counter() - t0, 2),
+    }
+
+
+@app.get("/tryon-2d/{mirror_id}/{kind}")
+def get_tryon_2d_asset(mirror_id: str, kind: str) -> FileResponse:
+    if not MIRROR_ID_RE.fullmatch(mirror_id):
+        raise HTTPException(status_code=400, detail="mirror_id không hợp lệ.")
+    filename = {"image": "mirror_result.png", "rgba": "mirror_result_rgba.png"}.get(kind)
+    if filename is None:
+        raise HTTPException(status_code=400, detail="Loại ảnh chỉ hỗ trợ image hoặc rgba.")
+    asset_path = (OUTPUT_ROOT / mirror_id / filename).resolve()
+    if not asset_path.is_file():
+        raise HTTPException(status_code=404, detail="Ảnh thử đồ không tồn tại hoặc đã hết hạn.")
+    return FileResponse(path=str(asset_path), media_type="image/png", filename=f"{mirror_id}_{kind}.png")
+
+
 @app.post("/jobs")
 async def create_job(
     files: Optional[List[UploadFile]] = File(None),
@@ -433,9 +594,35 @@ async def create_job(
     garment_mode: str = Form(""),
     model_gender: str = Form("female"),
     garment_category: str = Form("one-pieces"),
+    mirror_id: str = Form(""),
 ) -> dict:
     if pipeline is None:
         raise HTTPException(status_code=503, detail="Model chưa tải xong, vui lòng đợi thêm.")
+
+    normalized_mirror_id = str(mirror_id or "").strip()
+    source_mirror_rgba: Optional[Path] = None
+    if normalized_mirror_id:
+        if not MIRROR_ID_RE.fullmatch(normalized_mirror_id):
+            raise HTTPException(status_code=400, detail="mirror_id không hợp lệ.")
+        candidate = (OUTPUT_ROOT / normalized_mirror_id / "mirror_result_rgba.png").resolve()
+        if not candidate.is_file():
+            raise HTTPException(status_code=404, detail="Ảnh thử đồ 2D không tồn tại hoặc đã hết hạn.")
+        source_mirror_rgba = candidate
+
+    normalized_garment_mode = str(garment_mode or "").strip().lower()
+    if source_mirror_rgba is not None and not normalized_garment_mode:
+        normalized_garment_mode = "trellis_mv"
+    if normalized_garment_mode not in VALID_GARMENT_MODES:
+        raise HTTPException(status_code=400, detail="garment_mode không hợp lệ (hunyuan hoặc trellis_mv).")
+    normalized_gender = str(model_gender or "female").strip().lower()
+    normalized_category = str(garment_category or "one-pieces").strip().lower()
+    if normalized_garment_mode:
+        from character_pipeline.static_garment_3d import validate_static_garment_args
+
+        try:
+            validate_static_garment_args(normalized_gender, normalized_category, normalized_garment_mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     uploads: List[UploadFile] = []
     if files:
@@ -443,7 +630,7 @@ async def create_job(
     if file is not None:
         uploads.append(file)
 
-    if not uploads:
+    if not uploads and source_mirror_rgba is None:
         raise HTTPException(status_code=400, detail="Chưa có file ảnh nào được gửi lên.")
     if len(uploads) > MAX_MULTI_IMAGES:
         raise HTTPException(
@@ -458,32 +645,9 @@ async def create_job(
     if algo not in ("stochastic", "multidiffusion"):
         algo = "stochastic"
 
-    parsed_images: List[Image.Image] = []
-    for idx, up in enumerate(uploads):
-        raw_bytes = await up.read(MAX_UPLOAD_BYTES + 1)
-        if len(raw_bytes) > MAX_UPLOAD_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail=f"Ảnh thứ {idx + 1} vượt quá giới hạn 10 MB.",
-            )
-        try:
-            img = Image.open(io.BytesIO(raw_bytes))
-            if img.width * img.height > MAX_IMAGE_PIXELS:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"Ảnh thứ {idx + 1} vượt quá giới hạn 20 megapixel.",
-                )
-            img.verify()
-            img = Image.open(io.BytesIO(raw_bytes))
-            img.load()
-            parsed_images.append(img)
-        except HTTPException:
-            raise
-        except Exception as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=f"File ảnh thứ {idx + 1} ({up.filename}) không hợp lệ: {exc}",
-            ) from exc
+    parsed_images: List[Image.Image] = [
+        await _read_validated_image_upload(up, f"Ảnh thứ {idx + 1}") for idx, up in enumerate(uploads)
+    ]
 
     _cleanup_expired_jobs()
     job_id = uuid.uuid4().hex[:10]
@@ -492,17 +656,26 @@ async def create_job(
     job_dir.mkdir(parents=True, exist_ok=True)
     for idx, img in enumerate(parsed_images):
         img.save(job_dir / f"input_{idx}.png", format="PNG")
+    prebuilt_rgba: Optional[str] = None
+    if source_mirror_rgba is not None:
+        copied_rgba = job_dir / "char_custom_rgba.png"
+        shutil.copyfile(str(source_mirror_rgba), str(copied_rgba))
+        prebuilt_rgba = str(copied_rgba)
+        if not parsed_images:
+            with Image.open(copied_rgba) as m_img:
+                m_img.convert("RGB").save(job_dir / "input_0.png", format="PNG")
 
     simplify_clamped = max(0.5, min(0.98, float(simplify)))
     tex_size = int(texture_size) if int(texture_size) in (512, 1024, 2048) else 1024
+    img_count = len(parsed_images) or (1 if prebuilt_rgba else 0)
 
     with jobs_lock:
         jobs[job_id] = {
             "job_id": job_id,
             "name": safe_name,
             "status": "queued",
-            "mode": "multi_view" if len(parsed_images) > 1 else "single",
-            "image_count": len(parsed_images),
+            "mode": "multi_view" if img_count > 1 else "single",
+            "image_count": img_count,
             "step": "Đang chờ trong hàng đợi...",
             "error": None,
             "preview_ready": False,
@@ -513,25 +686,12 @@ async def create_job(
             "finished_at": None,
         }
 
-    normalized_garment_mode = str(garment_mode or "").strip().lower()
-    if normalized_garment_mode not in VALID_GARMENT_MODES:
-        raise HTTPException(status_code=400, detail="garment_mode không hợp lệ (hunyuan hoặc trellis_mv).")
-    normalized_gender = str(model_gender or "female").strip().lower()
-    normalized_category = str(garment_category or "one-pieces").strip().lower()
-    if normalized_garment_mode:
-        from character_pipeline.static_garment_3d import validate_static_garment_args
-
-        try:
-            validate_static_garment_args(normalized_gender, normalized_category, normalized_garment_mode)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-
     try:
         job_queue.put_nowait(
             {
                 "job_id": job_id,
                 "job_dir": str(job_dir),
-                "image_count": len(parsed_images),
+                "image_count": img_count,
                 "multi_algo": algo,
                 "simplify": simplify_clamped,
                 "texture_size": tex_size,
@@ -539,6 +699,7 @@ async def create_job(
                 "garment_mode": normalized_garment_mode,
                 "model_gender": normalized_gender,
                 "garment_category": normalized_category,
+                "prebuilt_rgba": prebuilt_rgba,
             }
         )
     except queue.Full as exc:
@@ -553,8 +714,8 @@ async def create_job(
         "job_id": job_id,
         "name": safe_name,
         "status": "queued",
-        "mode": "multi_view" if len(parsed_images) > 1 else "single",
-        "image_count": len(parsed_images),
+        "mode": "multi_view" if img_count > 1 else "single",
+        "image_count": img_count,
     }
 
 

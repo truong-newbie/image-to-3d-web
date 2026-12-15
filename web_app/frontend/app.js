@@ -5,6 +5,12 @@ import { buildSolidFromCanvases } from "./solid_builder.js";
 import { SOLID_PRESETS } from "./solid_math.mjs";
 import { JobQueue } from "./job_queue.mjs?v=queue-manage-1";
 import { GlbCache } from "./glb_cache.mjs?v=queue-manage-1";
+import {
+  DEFAULT_HAIR_PRESETS,
+  captureVideoFrameToBlob,
+  formatCountdownText,
+  isCameraSupported,
+} from "./camera_capture.mjs?v=mirror2d-1";
 import { clearDriveToken, requestDriveToken, uploadStlToDrive, validGoogleClientId } from "./drive_client.mjs?v=queue-fetch-1";
 import {
   artifactFileUrl,
@@ -118,6 +124,36 @@ const previewHunyuanSampleBtn = document.getElementById("previewHunyuanSampleBtn
 const previewTrellisMvSampleBtn = document.getElementById("previewTrellisMvSampleBtn");
 const studioHunyuanSampleBtn = document.getElementById("studioHunyuanSampleBtn");
 const studioTrellisMvSampleBtn = document.getElementById("studioTrellisMvSampleBtn");
+const quickMirrorDemoBtn = document.getElementById("quickMirrorDemoBtn");
+const mirror2dBox = document.getElementById("mirror2dBox");
+const mirrorPersonInput = document.getElementById("mirrorPersonInput");
+const mirrorUploadPersonBtn = document.getElementById("mirrorUploadPersonBtn");
+const mirrorOpenCamBtn = document.getElementById("mirrorOpenCamBtn");
+const mirrorSnapBtn = document.getElementById("mirrorSnapBtn");
+const mirrorCloseCamBtn = document.getElementById("mirrorCloseCamBtn");
+const mirrorClearPersonBtn = document.getElementById("mirrorClearPersonBtn");
+const mirrorCameraStage = document.getElementById("mirrorCameraStage");
+const mirrorVideo = document.getElementById("mirrorVideo");
+const mirrorCountdown = document.getElementById("mirrorCountdown");
+const mirrorSnapCanvas = document.getElementById("mirrorSnapCanvas");
+const mirrorPersonThumb = document.getElementById("mirrorPersonThumb");
+const mirrorPersonStatus = document.getElementById("mirrorPersonStatus");
+const mirrorGenderSelect = document.getElementById("mirrorGenderSelect");
+const mirrorCategorySelect = document.getElementById("mirrorCategorySelect");
+const mirrorHairGrid = document.getElementById("mirrorHairGrid");
+const mirrorResultCard = document.getElementById("mirrorResultCard");
+const mirrorResultMeta = document.getElementById("mirrorResultMeta");
+const mirrorResultImg = document.getElementById("mirrorResultImg");
+const mirrorDownload2dLink = document.getElementById("mirrorDownload2dLink");
+const mirrorTo3dBtn = document.getElementById("mirrorTo3dBtn");
+
+let mirrorPersonFile = null;
+let mirrorPersonThumbUrl = null;
+let mirrorCameraStream = null;
+let mirrorCountdownTimer = null;
+let selectedHairId = "keep";
+let hairPresetsList = DEFAULT_HAIR_PRESETS;
+let lastMirrorState = null;
 
 let selectedFiles = [];
 let activeInputIndex = 0;
@@ -830,17 +866,200 @@ async function openStaticUrlGlb(url, label) {
   }
 }
 
+function stopMirrorCamera() {
+  if (mirrorCountdownTimer) {
+    clearInterval(mirrorCountdownTimer);
+    mirrorCountdownTimer = null;
+  }
+  if (mirrorCameraStream) {
+    mirrorCameraStream.getTracks().forEach((t) => t.stop());
+    mirrorCameraStream = null;
+  }
+  if (mirrorVideo) mirrorVideo.srcObject = null;
+  mirrorCameraStage?.classList.add("hidden");
+  mirrorCountdown?.classList.add("hidden");
+  mirrorSnapBtn?.classList.add("hidden");
+  mirrorCloseCamBtn?.classList.add("hidden");
+  mirrorOpenCamBtn?.classList.remove("hidden");
+}
+
+function setMirrorPersonFile(file, labelText = null) {
+  if (mirrorPersonThumbUrl) {
+    URL.revokeObjectURL(mirrorPersonThumbUrl);
+    mirrorPersonThumbUrl = null;
+  }
+  mirrorPersonFile = file || null;
+  if (mirrorPersonFile) {
+    mirrorPersonThumbUrl = URL.createObjectURL(mirrorPersonFile);
+    if (mirrorPersonThumb) {
+      mirrorPersonThumb.src = mirrorPersonThumbUrl;
+      mirrorPersonThumb.classList.remove("hidden");
+    }
+    if (mirrorPersonStatus) {
+      mirrorPersonStatus.textContent = labelText || `Ảnh người: ${mirrorPersonFile.name}`;
+    }
+    mirrorClearPersonBtn?.classList.remove("hidden");
+  } else {
+    mirrorPersonThumb?.classList.add("hidden");
+    mirrorClearPersonBtn?.classList.add("hidden");
+    if (mirrorPersonStatus) {
+      const g = mirrorGenderSelect?.value === "male" ? "Nam" : "Nữ";
+      mirrorPersonStatus.textContent = `Đang dùng người mẫu dựng sẵn (${g} A-pose).`;
+    }
+  }
+}
+
+function renderMirrorHairGrid() {
+  if (!mirrorHairGrid) return;
+  mirrorHairGrid.innerHTML = "";
+  hairPresetsList.forEach((preset) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "mirror-hair-card" + (preset.id === selectedHairId ? " active" : "");
+    card.dataset.hairId = preset.id;
+    if (preset.preview) {
+      const img = document.createElement("img");
+      img.src = preset.preview;
+      img.alt = preset.label;
+      card.appendChild(img);
+    } else {
+      const icon = document.createElement("div");
+      icon.className = "mirror-hair-keep";
+      icon.textContent = "✨";
+      card.appendChild(icon);
+    }
+    const label = document.createElement("span");
+    label.textContent = preset.label;
+    card.appendChild(label);
+    card.addEventListener("click", () => {
+      selectedHairId = preset.id;
+      renderMirrorHairGrid();
+    });
+    mirrorHairGrid.appendChild(card);
+  });
+}
+
+async function openMirrorCamera() {
+  if (!isCameraSupported()) {
+    showError("Trình duyệt chưa hỗ trợ Camera (cần HTTPS hoặc localhost).");
+    return;
+  }
+  try {
+    hideError();
+    mirrorCameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 1080 }, height: { ideal: 1440 } },
+      audio: false,
+    });
+    mirrorVideo.srcObject = mirrorCameraStream;
+    mirrorCameraStage?.classList.remove("hidden");
+    mirrorSnapBtn?.classList.remove("hidden");
+    mirrorCloseCamBtn?.classList.remove("hidden");
+    mirrorOpenCamBtn?.classList.add("hidden");
+  } catch (err) {
+    showError(`Không mở được camera: ${err.message}`);
+  }
+}
+
+function triggerMirrorCountdownCapture() {
+  if (!mirrorCameraStream || mirrorCountdownTimer) return;
+  let left = 3;
+  if (mirrorCountdown) {
+    mirrorCountdown.textContent = "3";
+    mirrorCountdown.classList.remove("hidden");
+  }
+  if (mirrorPersonStatus) mirrorPersonStatus.textContent = formatCountdownText(left);
+  mirrorCountdownTimer = setInterval(async () => {
+    left -= 1;
+    if (left > 0) {
+      if (mirrorCountdown) mirrorCountdown.textContent = String(left);
+      if (mirrorPersonStatus) mirrorPersonStatus.textContent = formatCountdownText(left);
+      return;
+    }
+    clearInterval(mirrorCountdownTimer);
+    mirrorCountdownTimer = null;
+    try {
+      const blob = await captureVideoFrameToBlob(mirrorVideo, mirrorSnapCanvas, { mirror: true });
+      const snapFile = new File([blob], `camera_${Date.now()}.jpg`, { type: "image/jpeg" });
+      setMirrorPersonFile(snapFile, "Đã chụp từ Camera (tỷ lệ 3:4).");
+      stopMirrorCamera();
+    } catch (err) {
+      mirrorCountdown?.classList.add("hidden");
+      showError(err.message);
+    }
+  }, 1000);
+}
+
 function syncGarment3dUi() {
-  if (!garment3dBox) return;
-  const isGarment = getWorkflowType() === "garment3d" && selectedFiles.length > 0;
-  garment3dBox.classList.toggle("hidden", !isGarment);
-  if (isGarment) {
+  const wf = getWorkflowType();
+  const hasFiles = selectedFiles.length > 0;
+  const isGarment = wf === "garment3d" && hasFiles;
+  const isMirror = wf === "mirror2d" && hasFiles;
+
+  garment3dBox?.classList.toggle("hidden", !isGarment);
+  mirror2dBox?.classList.toggle("hidden", !isMirror);
+
+  if (isGarment || isMirror) {
     document.getElementById("solidPresetBox")?.classList.add("hidden");
     document.getElementById("modeBox")?.classList.add("hidden");
     document.getElementById("regionEditorBox")?.classList.add("hidden");
     if (processBtn) {
-      processBtn.textContent = "Dựng người mặc đồ 3D (Colab L4)";
+      processBtn.textContent = isMirror
+        ? "Thử Đồ & Đổi Tóc 2D (~10–15s)"
+        : "Dựng người mặc đồ 3D (Colab L4)";
     }
+  }
+  if (!isMirror) stopMirrorCamera();
+}
+
+async function startMirror2dProcess() {
+  const api = getApiBase();
+  if (!api || isNotebookLink(api)) {
+    showError("Hãy nhập link API từ Cell 3 của colab_backend.ipynb để chạy Gương thử đồ 2D.");
+    return;
+  }
+  const garmentFile = selectedFiles[activeInputIndex] || selectedFiles[0];
+  if (!garmentFile) return;
+
+  hideError();
+  isProcessing = true;
+  updateProcessBtnState();
+  const oldLabel = processBtn.textContent;
+  processBtn.textContent = "Đang thử đồ & đổi tóc 2D...";
+
+  try {
+    const form = new FormData();
+    form.append("garment_image", garmentFile);
+    if (mirrorPersonFile) form.append("person_image", mirrorPersonFile);
+    form.append("model_gender", mirrorGenderSelect?.value || "female");
+    form.append("garment_category", mirrorCategorySelect?.value || "one-pieces");
+    form.append("hair_id", selectedHairId || "keep");
+
+    const resp = await fetch(`${api}/tryon-2d`, { method: "POST", body: form });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.detail || `Lỗi server ${resp.status}`);
+    }
+
+    const imgResp = await fetch(`${api}${data.image_url}`);
+    if (!imgResp.ok) throw new Error("Không tải được ảnh kết quả 2D từ Colab.");
+    const blob = await imgResp.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const resultFile = new File([blob], `${data.mirror_id}.png`, { type: "image/png" });
+
+    lastMirrorState = { ...data, api, resultFile, garmentName: garmentFile.name };
+    if (mirrorResultImg) mirrorResultImg.src = objectUrl;
+    if (mirrorDownload2dLink) mirrorDownload2dLink.href = objectUrl;
+    if (mirrorResultMeta) {
+      const hairNote = data.hair_applied ? `Kiểu tóc: ${data.hair_id}` : "Giữ tóc gốc";
+      mirrorResultMeta.textContent = `Hoàn tất trong ${data.elapsed_s}s • ${hairNote}`;
+    }
+    mirrorResultCard?.classList.remove("hidden");
+  } catch (err) {
+    showError(err.message || "Thử đồ 2D thất bại.");
+  } finally {
+    isProcessing = false;
+    processBtn.textContent = oldLabel;
+    updateProcessBtnState();
   }
 }
 
@@ -880,6 +1099,10 @@ async function startProcess() {
   }
   if (getWorkflowType() === "garment3d") {
     await startGarment3dProcess();
+    return;
+  }
+  if (getWorkflowType() === "mirror2d") {
+    await startMirror2dProcess();
     return;
   }
 
@@ -1023,6 +1246,55 @@ previewHunyuanSampleBtn?.addEventListener("click", () => openStaticUrlGlb("./ass
 previewTrellisMvSampleBtn?.addEventListener("click", () => openStaticUrlGlb("./assets/samples/static_trellis_mv_aodai.glb", "Hướng 3 — Zero123++ + TRELLIS (Áo dài)"));
 studioHunyuanSampleBtn?.addEventListener("click", () => openStaticUrlGlb("./assets/samples/static_hunyuan_aodai.glb", "Hướng 1 — Hunyuan3D-2 (Áo dài)"));
 studioTrellisMvSampleBtn?.addEventListener("click", () => openStaticUrlGlb("./assets/samples/static_trellis_mv_aodai.glb", "Hướng 3 — Zero123++ + TRELLIS (Áo dài)"));
+
+renderMirrorHairGrid();
+quickMirrorDemoBtn?.addEventListener("click", async () => {
+  try {
+    const resp = await fetch("./assets/samples/sample_aodai_garment.png");
+    if (!resp.ok) throw new Error("Không tải được ảnh áo dài mẫu.");
+    const blob = await resp.blob();
+    selectedFiles = [new File([blob], "sample_aodai_garment.png", { type: "image/png" })];
+    activeInputIndex = 0;
+    const mirrorRadio = document.querySelector('input[name="workflowType"][value="mirror2d"]');
+    if (mirrorRadio) mirrorRadio.checked = true;
+    renderThumbnails();
+    syncGarment3dUi();
+    updateProcessBtnState();
+  } catch (err) {
+    showError(err.message);
+  }
+});
+mirrorUploadPersonBtn?.addEventListener("click", () => mirrorPersonInput?.click());
+mirrorPersonInput?.addEventListener("change", (e) => {
+  const f = e.target.files?.[0];
+  if (f) setMirrorPersonFile(f);
+  mirrorPersonInput.value = "";
+});
+mirrorOpenCamBtn?.addEventListener("click", openMirrorCamera);
+mirrorSnapBtn?.addEventListener("click", triggerMirrorCountdownCapture);
+mirrorCloseCamBtn?.addEventListener("click", stopMirrorCamera);
+mirrorClearPersonBtn?.addEventListener("click", () => setMirrorPersonFile(null));
+mirrorGenderSelect?.addEventListener("change", () => {
+  if (!mirrorPersonFile) setMirrorPersonFile(null);
+});
+mirrorTo3dBtn?.addEventListener("click", () => {
+  if (!lastMirrorState?.mirror_id) return;
+  const base = (lastMirrorState.garmentName || "mirror").replace(/\.[^.]+$/, "");
+  jobQueue.enqueue([
+    {
+      api: lastMirrorState.api,
+      label: `[Mirror->3D] ${base}`,
+      files: [lastMirrorState.resultFile],
+      multiAlgo: "stochastic",
+      extraFields: {
+        garment_mode: "trellis_mv",
+        model_gender: mirrorGenderSelect?.value || "female",
+        garment_category: mirrorCategorySelect?.value || "one-pieces",
+        mirror_id: lastMirrorState.mirror_id,
+      },
+    },
+  ]);
+});
 toolButtons.forEach((button) => {
   button.addEventListener("click", () => studio.setMode(button.dataset.tool));
 });

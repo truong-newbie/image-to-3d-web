@@ -299,3 +299,69 @@ def test_garment_mode_validation_and_dispatch(api, monkeypatch):
 
     assert any(c[0] == "hunyuan" for c in calls)
     assert any(c[0] == "trellis_mv" for c in calls)
+
+
+def test_hair_presets_and_tryon_2d_handoff(api, monkeypatch):
+    from pathlib import Path
+
+    client, server, output = api
+    presets_res = client.get("/hair-presets")
+    assert presets_res.status_code == 200
+    presets = presets_res.json()["presets"]
+    assert presets[0]["id"] == "keep"
+    assert any(p["id"] == "classic_bun" for p in presets)
+
+    bad_hair = client.post(
+        "/tryon-2d",
+        files={"garment_image": ("garment.png", png_bytes(), "image/png")},
+        data={"hair_id": "../bad"},
+    )
+    assert bad_hair.status_code == 400
+
+    def fake_mirror_pipeline(garment_path, mirror_dir, person_path, gender, category, hair_id, seed):
+        assert garment_path.is_file()
+        assert person_path is not None and person_path.is_file()
+        (mirror_dir / "mirror_result.png").write_bytes(png_bytes())
+        (mirror_dir / "mirror_result_rgba.png").write_bytes(png_bytes())
+        return {"hair_id": hair_id, "hair_applied": hair_id != "keep"}
+
+    class FakeLoadedMesh:
+        def export(self, path):
+            Path(path).write_bytes(b"exported")
+
+    import character_pipeline.static_garment_3d as sg
+
+    monkeypatch.setattr(server, "_run_mirror_2d_pipeline", fake_mirror_pipeline)
+    monkeypatch.setattr(server, "_load_zero123_pipeline", lambda: None)
+    monkeypatch.setattr(server.trimesh, "load", lambda *a, **kw: FakeLoadedMesh(), raising=False)
+    trellis_calls = []
+    monkeypatch.setattr(
+        sg,
+        "run_trellis_multiview_static",
+        lambda rgba, out_glb, **kw: (trellis_calls.append(out_glb), out_glb.write_bytes(b"glTF-mv"), out_glb)[2],
+    )
+
+    tryon = client.post(
+        "/tryon-2d",
+        files={
+            "garment_image": ("garment.png", png_bytes(), "image/png"),
+            "person_image": ("camera.png", png_bytes(), "image/png"),
+        },
+        data={"model_gender": "female", "garment_category": "one-pieces", "hair_id": "classic_bun"},
+    )
+    assert tryon.status_code == 200
+    payload = tryon.json()
+    assert payload["hair_id"] == "classic_bun"
+    assert payload["hair_applied"] is True
+    assert client.get(payload["image_url"]).status_code == 200
+    assert client.get(payload["rgba_url"]).status_code == 200
+
+    # Handoff mirror_id directly to POST /jobs (skips duplicate FASHN VTON and runs TRELLIS-MV)
+    job_res = client.post(
+        "/jobs",
+        data={"name": "Từ Gương 2D", "mirror_id": payload["mirror_id"], "garment_mode": "trellis_mv"},
+    )
+    assert job_res.status_code == 200
+    job = wait_done(client, job_res.json()["job_id"])
+    assert job["status"] == "done", job.get("error")
+    assert len(trellis_calls) == 1

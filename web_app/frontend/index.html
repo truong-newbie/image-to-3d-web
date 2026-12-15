@@ -65,6 +65,11 @@
         </label>
 
         <div id="fileInfo" class="file-info hidden"></div>
+        <div class="mirror-toolbar" style="margin-top: 8px;">
+          <button id="quickMirrorDemoBtn" class="btn btn-small btn-secondary" type="button">
+            Gương thử đồ 2D + Đổi tóc (Áo dài mẫu / Camera)
+          </button>
+        </div>
 
         <!-- Chọn loại quy trình tạo 3D -->
         <div id="workflowBox" class="mode-box hidden">
@@ -91,6 +96,74 @@
                 <span>Thử đồ lên người mẫu sẵn (Nam/Nữ) rồi dựng 3D tĩnh để so sánh Hướng 1 (Hunyuan3D-2) &amp; Hướng 3 (Zero123++ + TRELLIS)</span>
               </div>
             </label>
+            <label class="mode-card">
+              <input type="radio" name="workflowType" value="mirror2d" />
+              <div>
+                <strong>Gương thử đồ &amp; Đổi tóc 2D (Ảnh toàn thân / Camera — Colab L4)</strong>
+                <span>Chụp camera hoặc tải ảnh người thật, chọn kiểu tóc preset + trang phục ra ảnh 2D nhanh, rồi bấm dựng 3D nếu ưng ý</span>
+              </div>
+            </label>
+          </div>
+
+          <div id="mirror2dBox" class="sub-mode-box hidden">
+            <div class="mode-title">1) Ảnh người toàn thân (tùy chọn upload/camera hoặc dùng mẫu sẵn):</div>
+            <div class="mirror-toolbar">
+              <input id="mirrorPersonInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <button id="mirrorUploadPersonBtn" class="btn btn-small btn-secondary" type="button">Tải ảnh toàn thân</button>
+              <button id="mirrorOpenCamBtn" class="btn btn-small btn-secondary" type="button">Mở Camera</button>
+              <button id="mirrorSnapBtn" class="btn btn-small btn-primary hidden" type="button">Chụp sau 3s</button>
+              <button id="mirrorCloseCamBtn" class="btn btn-small btn-ghost hidden" type="button">Đóng Camera</button>
+              <button id="mirrorClearPersonBtn" class="btn btn-small btn-ghost hidden" type="button">Dùng người mẫu sẵn</button>
+            </div>
+
+            <div id="mirrorCameraStage" class="mirror-camera-stage hidden">
+              <video id="mirrorVideo" autoplay playsinline muted></video>
+              <div class="mirror-silhouette-guide" aria-hidden="true">
+                <svg viewBox="0 0 180 240" width="84%" height="90%" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="5 5">
+                  <ellipse cx="90" cy="40" rx="20" ry="25" />
+                  <path d="M50 86 Q90 68 130 86 L152 150 M50 86 L28 150 M62 84 L58 228 M118 84 L122 228" />
+                </svg>
+              </div>
+              <div id="mirrorCountdown" class="mirror-countdown hidden">3</div>
+            </div>
+            <canvas id="mirrorSnapCanvas" hidden></canvas>
+
+            <div class="mirror-person-bar">
+              <img id="mirrorPersonThumb" class="mirror-person-thumb hidden" alt="Ảnh người đang chọn" />
+              <span id="mirrorPersonStatus" style="font-size: 0.82rem; color: #475569;">Đang dùng người mẫu dựng sẵn (Nữ A-pose).</span>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px;">
+              <label style="display:flex; flex-direction:column; gap:4px; font-size:13px;">
+                <span>Người mẫu dự phòng</span>
+                <select id="mirrorGenderSelect" class="btn btn-small" style="text-align:left;">
+                  <option value="female" selected>Nữ (female_apose)</option>
+                  <option value="male">Nam (male_apose)</option>
+                </select>
+              </label>
+              <label style="display:flex; flex-direction:column; gap:4px; font-size:13px;">
+                <span>Loại trang phục</span>
+                <select id="mirrorCategorySelect" class="btn btn-small" style="text-align:left;">
+                  <option value="one-pieces" selected>Áo dài / Váy liền (one-pieces)</option>
+                  <option value="tops">Áo / Áo khoác / Vest (tops)</option>
+                  <option value="bottoms">Quần / Chân váy (bottoms)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="mode-title">2) Chọn kiểu tóc mẫu (preset HairFastGAN):</div>
+            <div id="mirrorHairGrid" class="mirror-hair-grid"></div>
+
+            <div id="mirrorResultCard" class="mirror-result-card hidden">
+              <div id="mirrorResultMeta" style="font-size: 0.82rem; font-weight: 600;">Kết quả Gương 2D</div>
+              <img id="mirrorResultImg" class="mirror-result-img" alt="Kết quả thử đồ và đổi tóc 2D" />
+              <div class="mirror-toolbar" style="margin-bottom: 0;">
+                <a id="mirrorDownload2dLink" class="btn btn-small btn-secondary" download="tryon_2d.png">Tải ảnh 2D</a>
+                <button id="mirrorTo3dBtn" class="btn btn-small btn-primary" type="button">
+                  Dựng mô hình 3D từ ảnh này (TRELLIS-MV)
+                </button>
+              </div>
+            </div>
           </div>
 
           <div id="garment3dBox" class="sub-mode-box hidden">
@@ -453,7 +526,7 @@
   </div>
 
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="./app.js?v=garment3d-2"></script>
+  <script type="module" src="./app.js?v=mirror2d-1"></script>
   <script type="module" src="./guide_viewer.js?v=guide-1"></script>
 </body>
 </html>

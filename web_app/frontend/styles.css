@@ -1056,3 +1056,95 @@ body {
 .guide-playlist-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 999px; background: #e2e8f0; font-size: 0.78rem; font-weight: 600; }
 .guide-playlist-chip.running { background: var(--primary); color: #fff; }
 .guide-playlist-chip button { border: none; background: transparent; cursor: pointer; color: inherit; font-weight: 700; padding: 0 2px; }
+
+.mirror-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.mirror-camera-stage {
+  position: relative;
+  width: 100%;
+  max-width: 300px;
+  aspect-ratio: 3 / 4;
+  margin: 8px auto 10px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0f172a;
+  border: 2px solid var(--primary);
+}
+.mirror-camera-stage video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: block; }
+.mirror-silhouette-guide {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.55);
+}
+.mirror-countdown {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.48);
+  color: #fff;
+  font-size: 2.2rem;
+  font-weight: 800;
+}
+.mirror-person-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: #f8fafc;
+  margin-bottom: 10px;
+}
+.mirror-person-thumb { width: 54px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
+.mirror-hair-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.mirror-hair-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 0.75rem;
+  text-align: center;
+}
+.mirror-hair-card.active { border-color: var(--primary); background: #eff6ff; font-weight: 700; }
+.mirror-hair-card img { width: 58px; height: 58px; object-fit: cover; border-radius: 8px; }
+.mirror-hair-keep {
+  width: 58px;
+  height: 58px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+}
+.mirror-result-card {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f8fafc;
+  display: grid;
+  gap: 8px;
+}
+.mirror-result-img {
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #fff;
+}
