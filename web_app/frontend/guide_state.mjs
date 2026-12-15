@@ -59,6 +59,7 @@ export function visibilityFor(outfitKey, meshNames) {
   const selectedMesh = outfitKey === "original" ? "Outfit_vest" : OUTFITS[outfitKey];
   for (const name of names) {
     if (name === "Body_covered") visible[name] = false;
+    else if (name === "Body_arms") visible[name] = outfitKey === "aodai";
     else if (hasLegacySplit && (name === "Outfit_vest" || name === "Outfit_aodai")) {
       visible[name] = name === selectedMesh;
     } else {

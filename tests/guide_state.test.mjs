@@ -85,4 +85,12 @@ test("CHARACTERS and presetOutfitTexturesFor resolve Male/Female VRoid outfits c
     visibilityFor("aodai", ["Body_core", "Outfit_top", "Outfit_bottom", "Face", "Hair", "Shoes"]),
     { Body_core: true, Outfit_top: true, Outfit_bottom: true, Face: true, Hair: true, Shoes: true },
   );
+  assert.deepEqual(
+    visibilityFor("vest", ["Body_core", "Body_arms", "Body_covered", "Outfit_vest", "Outfit_aodai"]),
+    { Body_core: true, Body_arms: false, Body_covered: false, Outfit_vest: true, Outfit_aodai: false },
+  );
+  assert.deepEqual(
+    visibilityFor("aodai", ["Body_core", "Body_arms", "Body_covered", "Outfit_vest", "Outfit_aodai"]),
+    { Body_core: true, Body_arms: true, Body_covered: false, Outfit_vest: false, Outfit_aodai: true },
+  );
 });

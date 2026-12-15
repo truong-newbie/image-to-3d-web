@@ -165,26 +165,48 @@ def _covered_body_vertices(body, outfit_objects):
     return covered
 
 
-def _bone_covered_vertices(body):
-    covered_bones = {
-        "hips",
-        "spine",
-        "chest",
-        "upper_chest",
-        "upper_leg_l",
-        "upper_leg_r",
-        "lower_leg_l",
-        "lower_leg_r",
-    }
+def _vertices_for_bones(body, bone_names, min_weight=0.25):
     group_names = {group.index: group.name for group in body.vertex_groups}
-    covered = set()
+    selected = set()
     for vertex in body.data.vertices:
         if not vertex.groups:
             continue
         dominant = max(vertex.groups, key=lambda g: g.weight)
-        if dominant.weight > 0.25 and group_names.get(dominant.group) in covered_bones:
-            covered.add(vertex.index)
-    return covered
+        if dominant.weight > min_weight and group_names.get(dominant.group) in bone_names:
+            selected.add(vertex.index)
+    return selected
+
+
+def _bone_covered_vertices(body):
+    covered_bones = {
+        "hips",
+        "spine",
+        "spine_01",
+        "spine_02",
+        "spine_03",
+        "chest",
+        "upper_chest",
+        "clavicle_l",
+        "clavicle_r",
+        "upper_leg_l",
+        "upper_leg_r",
+        "thigh_l",
+        "thigh_r",
+        "lower_leg_l",
+        "lower_leg_r",
+        "calf_l",
+        "calf_r",
+        "foot_l",
+        "foot_r",
+        "ball_l",
+        "ball_r",
+    }
+    return _vertices_for_bones(body, covered_bones)
+
+
+def _bone_arm_vertices(body):
+    arm_bones = {"upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "upper_arm_l", "upper_arm_r", "lower_arm_l", "lower_arm_r"}
+    return _vertices_for_bones(body, arm_bones)
 
 
 def _hidden_by_masks(body, mask_names):
@@ -213,31 +235,51 @@ def _hidden_by_masks(body, mask_names):
     return hidden
 
 
-def _split_body(body, covered_vertices, hidden_vertices=None):
+def _split_body(body, covered_vertices, arm_vertices=None, hidden_vertices=None):
     import bmesh
 
     hidden = hidden_vertices or set()
+    arms = arm_vertices or set()
     bm_source = bmesh.new()
     bm_source.from_mesh(body.data)
     hidden_faces = {face.index for face in bm_source.faces if any(v.index in hidden for v in face.verts)}
-    keep_faces = {
+    covered_faces = {
         face.index
         for face in bm_source.faces
         if face.index not in hidden_faces and all(v.index in covered_vertices for v in face.verts)
     }
+    arm_faces = {
+        face.index
+        for face in bm_source.faces
+        if face.index not in hidden_faces
+        and face.index not in covered_faces
+        and all(v.index in arms for v in face.verts)
+    }
     bm_source.free()
-    if not keep_faces:
+    if not covered_faces:
         raise RuntimeError("Outfit coverage produced no Body_covered faces; check MHCLO fit and scale.")
 
     result = {}
-    for name, keep_covered in (("Body_core", False), ("Body_covered", True)):
+    targets = [("Body_core", "core"), ("Body_covered", "covered")]
+    if arm_faces:
+        targets.append(("Body_arms", "arms"))
+    for name, role in targets:
         duplicate = body.copy()
         duplicate.data = body.data.copy()
         duplicate.name = name
         bpy.context.collection.objects.link(duplicate)
         bm = bmesh.new()
         bm.from_mesh(duplicate.data)
-        remove = [face for face in bm.faces if face.index in hidden_faces or (face.index in keep_faces) != keep_covered]
+        remove = []
+        for face in bm.faces:
+            if face.index in hidden_faces:
+                remove.append(face)
+                continue
+            in_cov = face.index in covered_faces
+            in_arm = face.index in arm_faces
+            keep = in_cov if role == "covered" else (in_arm if role == "arms" else (not in_cov and not in_arm))
+            if not keep:
+                remove.append(face)
         bmesh.ops.delete(bm, geom=remove, context="FACES")
         bm.to_mesh(duplicate.data)
         bm.free()
@@ -317,26 +359,45 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
         _decimate_to(shoes, 1800)
 
     _offset_surface(hair, strength=0.006)
-    _offset_surface(vest, strength=0.008)
-    _set_color(hair, (0.03, 0.025, 0.025, 1.0), clear_image_links=True)
+    _offset_surface(vest, strength=0.010)
+    _offset_surface(aodai, strength=0.014)
+    _set_color(hair, (0.04, 0.03, 0.025, 1.0), clear_image_links=False)
     _set_color(vest, (0.06, 0.12, 0.24, 1.0), clear_image_links=False)
     _set_color(aodai, (0.62, 0.04, 0.07, 1.0), clear_image_links=True)
-    _decimate_to(vest, 8000)
-    _decimate_to(aodai, 8000)
+    _decimate_to(vest, 7500)
+    _decimate_to(aodai, 7500)
 
-    _set_color(body, (0.46, 0.26, 0.17, 1.0), clear_image_links=True)
+    # Preserve MPFB2 natural skin texture if linked; only set natural warm skin tone if untextured.
+    for slot in body.material_slots:
+        mat = slot.material
+        if not mat or not mat.use_nodes:
+            continue
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if not bsdf:
+            continue
+        has_tex = any(link.to_node == bsdf and link.to_socket.name == "Base Color" for link in mat.node_tree.links)
+        if not has_tex:
+            bsdf.inputs["Base Color"].default_value = (0.82, 0.64, 0.54, 1.0)
+        if "Roughness" in bsdf.inputs:
+            bsdf.inputs["Roughness"].default_value = 0.50
+        if "Subsurface Weight" in bsdf.inputs:
+            bsdf.inputs["Subsurface Weight"].default_value = 0.16
+
     # Remove only outfit-added MASK modifiers first, evaluate MPFB2's Hide helpers mask, then remove it too.
     hidden_helpers = _hidden_by_masks(body, initial_mask_names)
     for mod in list(body.modifiers):
         if mod.type == "MASK":
             body.modifiers.remove(mod)
-    # Put torso/legs + vest/aodai intersection + shoe-covered feet into Body_covered so Body_core keeps bare arms.
+    # Put torso/legs/shoulders/feet into Body_covered and arms into Body_arms so Vest hides arms cleanly.
     covered = (_covered_body_vertices(body, [vest]) & _covered_body_vertices(body, [aodai])) | _bone_covered_vertices(body)
     if shoes is not None:
         covered |= _covered_body_vertices(body, [shoes])
-    split = _split_body(body, covered, hidden_vertices=hidden_helpers)
-    _decimate_to(split["Body_core"], 8500)
-    _decimate_to(split["Body_covered"], 4500)
+    arm_verts = _bone_arm_vertices(body)
+    split = _split_body(body, covered, arm_vertices=arm_verts, hidden_vertices=hidden_helpers)
+    _decimate_to(split["Body_core"], 6500)
+    _decimate_to(split["Body_covered"], 3500)
+    if "Body_arms" in split:
+        _decimate_to(split["Body_arms"], 2200)
     _decimate_to(hair, 2500)
     _decimate_to(eyes, 800)
     _decimate_to(eyebrows, 400)
@@ -346,6 +407,8 @@ def build(out_dir, gender=0.5, height_cm=170.0, vest_asset="male_elegantsuit01",
     if missing:
         raise RuntimeError(f"game_engine rig is missing required guide bones: {missing}")
     exported_objs = [split["Body_core"], split["Body_covered"], vest, aodai, hair, eyebrows, eyes]
+    if "Body_arms" in split:
+        exported_objs.append(split["Body_arms"])
     if shoes is not None:
         exported_objs.append(shoes)
     for obj in exported_objs:

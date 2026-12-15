@@ -26,9 +26,10 @@ def _select_guide():
     legacy_names = {"GuideArmature", "Body_core", "Body_covered", "Outfit_vest", "Outfit_aodai", "Hair", "Eyes", "Eyebrows"}
     if all(bpy.data.objects.get(name) is not None for name in legacy_names):
         objects = [bpy.data.objects[name] for name in legacy_names]
-        shoes = bpy.data.objects.get("Shoes")
-        if shoes is not None:
-            objects.append(shoes)
+        for extra_name in ("Body_arms", "Shoes"):
+            extra = bpy.data.objects.get(extra_name)
+            if extra is not None:
+                objects.append(extra)
     else:
         objects = [armature]
         for obj in bpy.data.objects:

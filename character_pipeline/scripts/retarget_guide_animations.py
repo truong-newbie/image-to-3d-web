@@ -292,7 +292,7 @@ def _render_previews(rig, actions, output_dir):
     scene.render.resolution_percentage = 100
     output_dir.mkdir(parents=True, exist_ok=True)
     hidden_prev = []
-    for obj_name in ("Outfit_aodai", "Body_covered"):
+    for obj_name in ("Outfit_aodai", "Body_covered", "Body_arms"):
         obj = bpy.data.objects.get(obj_name)
         if obj is not None:
             hidden_prev.append((obj, obj.hide_render))
@@ -312,10 +312,14 @@ def _render_previews(rig, actions, output_dir):
                 print(f"Preview render failed for {name}: {exc}")
         vest = bpy.data.objects.get("Outfit_vest")
         aodai = bpy.data.objects.get("Outfit_aodai")
+        arms = bpy.data.objects.get("Body_arms")
         if vest and aodai and "idle" in actions:
             vest_prev, aodai_prev = vest.hide_render, aodai.hide_render
+            arms_prev = arms.hide_render if arms else None
             vest.hide_render = True
             aodai.hide_render = False
+            if arms:
+                arms.hide_render = False
             rig.animation_data.action = actions["idle"]
             scene.frame_set(int(sum(actions["idle"].frame_range) / 2))
             bpy.context.view_layer.update()
@@ -325,6 +329,8 @@ def _render_previews(rig, actions, output_dir):
             except Exception as exc:
                 print(f"Preview render failed for aodai: {exc}")
             vest.hide_render, aodai.hide_render = vest_prev, aodai_prev
+            if arms and arms_prev is not None:
+                arms.hide_render = arms_prev
     finally:
         for obj, prev_state in hidden_prev:
             obj.hide_render = prev_state
