@@ -271,6 +271,7 @@ def test_garment_mode_validation_and_dispatch(api, monkeypatch):
     import character_pipeline.static_garment_3d as sg
 
     monkeypatch.setattr(server, "_run_fashn_tryon_image", fake_vton)
+    monkeypatch.setattr(server, "_load_zero123_pipeline", lambda: None)
     monkeypatch.setattr(server, "HUNYUAN_PYTHON", "/nonexistent/python", raising=False)
     monkeypatch.setattr(server.trimesh, "load", lambda *a, **kw: FakeLoadedMesh(), raising=False)
     monkeypatch.setattr(sg, "run_hunyuan_static", fake_hunyuan)

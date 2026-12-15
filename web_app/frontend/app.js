@@ -1004,7 +1004,10 @@ solidPresetInputs.forEach((input) => {
 topRatioInput.addEventListener("input", syncSolidControlLabels);
 depthRatioInput.addEventListener("input", syncSolidControlLabels);
 processModeInputs.forEach((input) => {
-  input.addEventListener("change", () => syncEditorView());
+  input.addEventListener("change", () => {
+    syncEditorView();
+    syncGarment3dUi();
+  });
 });
 resetRegionBtn.addEventListener("click", () => regionEditor.resetActive());
 window.addEventListener("resize", () => regionEditor.render());

@@ -131,6 +131,27 @@ def _run_fashn_tryon_image(
         return rgba_path
 
 
+def _load_zero123_pipeline():
+    """Load Zero123++ multi-view diffusion pipeline cleanly when diffusers is installed."""
+    try:
+        from diffusers import DiffusionPipeline, EulerAncestralDiscreteScheduler  # type: ignore
+
+        z123 = DiffusionPipeline.from_pretrained(
+            "sudo-ai/zero123plus-v1.2",
+            custom_pipeline="sudo-ai/zero123plus-pipeline",
+            torch_dtype=torch.float16,
+        )
+        z123.scheduler = EulerAncestralDiscreteScheduler.from_config(
+            z123.scheduler.config,
+            timestep_spacing="trailing",
+        )
+        if torch.cuda.is_available():
+            z123.to("cuda")
+        return z123
+    except Exception:
+        return None
+
+
 def _process_garment_job(task: dict) -> None:
     """Process a static garment-to-3D job using either Hunyuan3D-2 or Zero123++ + TRELLIS-MV."""
     from character_pipeline.static_garment_3d import run_hunyuan_static, run_trellis_multiview_static
@@ -193,23 +214,7 @@ def _process_garment_job(task: dict) -> None:
             run_hunyuan_static(dressed_rgba, glb_path)
     else:
         _update_job(job_id, status="processing", step="Đang tạo đa góc nhìn (Zero123++) + TRELLIS...")
-        z123 = None
-        try:
-            from diffusers import DiffusionPipeline, EulerAncestralDiscreteScheduler  # type: ignore
-
-            z123 = DiffusionPipeline.from_pretrained(
-                "sudo-ai/zero123plus-v1.2",
-                custom_pipeline="sudo-ai/zero123plus-pipeline",
-                torch_dtype=torch.float16,
-            )
-            z123.scheduler = EulerAncestralDiscreteScheduler.from_config(
-                z123.scheduler.config,
-                timestep_spacing="trailing",
-            )
-            if torch.cuda.is_available():
-                z123.to("cuda")
-        except Exception:
-            z123 = None
+        z123 = _load_zero123_pipeline()
 
         dressed_rgba = Image.open(rgba_path).convert("RGBA")
         try:
