@@ -1258,8 +1258,8 @@ quickMirrorDemoBtn?.addEventListener("click", async () => {
     const mirrorRadio = document.querySelector('input[name="workflowType"][value="mirror2d"]');
     if (mirrorRadio) mirrorRadio.checked = true;
     renderThumbnails();
-    syncGarment3dUi();
     updateProcessBtnState();
+    syncGarment3dUi();
   } catch (err) {
     showError(err.message);
   }
