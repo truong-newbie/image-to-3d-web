@@ -168,6 +168,35 @@ for _side, _vroid_side, _guide_side in (("left", "L", "l"), ("right", "R", "r"))
             _canonical = f"{_side}{_vroid_finger}{_vrm_joint}"
             VROID_TO_GUIDE[f"J_Bip_{_vroid_side}_{_vroid_finger}{_segment}"] = HUMANOID_TO_GUIDE[_canonical]
 
+MIXAMO_TO_GUIDE = {
+    "Hips": HUMANOID_TO_GUIDE["hips"],
+    "Spine": HUMANOID_TO_GUIDE["spine"],
+    "Spine1": HUMANOID_TO_GUIDE["chest"],
+    "Spine2": HUMANOID_TO_GUIDE["upperChest"],
+    "Neck": HUMANOID_TO_GUIDE["neck"],
+    "Head": HUMANOID_TO_GUIDE["head"],
+    "LeftShoulder": HUMANOID_TO_GUIDE["leftShoulder"],
+    "LeftArm": HUMANOID_TO_GUIDE["leftUpperArm"],
+    "LeftForeArm": HUMANOID_TO_GUIDE["leftLowerArm"],
+    "LeftHand": HUMANOID_TO_GUIDE["leftHand"],
+    "RightShoulder": HUMANOID_TO_GUIDE["rightShoulder"],
+    "RightArm": HUMANOID_TO_GUIDE["rightUpperArm"],
+    "RightForeArm": HUMANOID_TO_GUIDE["rightLowerArm"],
+    "RightHand": HUMANOID_TO_GUIDE["rightHand"],
+    "LeftUpLeg": HUMANOID_TO_GUIDE["leftUpperLeg"],
+    "LeftLeg": HUMANOID_TO_GUIDE["leftLowerLeg"],
+    "LeftFoot": HUMANOID_TO_GUIDE["leftFoot"],
+    "RightUpLeg": HUMANOID_TO_GUIDE["rightUpperLeg"],
+    "RightLeg": HUMANOID_TO_GUIDE["rightLowerLeg"],
+    "RightFoot": HUMANOID_TO_GUIDE["rightFoot"],
+}
+for _side, _mix_side in (("left", "Left"), ("right", "Right")):
+    for _finger, (_mix_finger, _) in _FINGER_NAMES.items():
+        _cap = "Pinky" if _finger == "little" else _mix_finger
+        for _segment, _vrm_joint in ((1, "Proximal"), (2, "Intermediate"), (3, "Distal")):
+            _canonical = f"{_side}{_mix_finger}{_vrm_joint}"
+            MIXAMO_TO_GUIDE[f"{_mix_side}Hand{_cap}{_segment}"] = HUMANOID_TO_GUIDE[_canonical]
+
 
 def parse_motion_specs(specs):
     """Parses `--motion clip_name=path/to/motion.json` arguments into a dict."""
