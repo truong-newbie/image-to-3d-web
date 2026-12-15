@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Backend TryOn2D API and Colab Hair Env"
-status: pending
+status: completed
 priority: P1
 effort: "4h"
 dependencies: [1]
@@ -28,10 +28,10 @@ Mở rộng `web_app/backend/server.py` và `web_app/colab_backend.ipynb` để 
 4. Bổ sung test trong `tests/test_web_api.py`: mock `virtual_mirror_2d`, kiểm tra `GET /hair-presets`, `POST /tryon-2d` (có upload `person_image` + `hair_id` + validation 400 cho `hair_id` sai), và `POST /jobs` dùng `mirror_id` để dựng tiếp 3D.
 
 ## Todo
-- [ ] Thêm `GET /hair-presets` và `POST /tryon-2d` vào `web_app/backend/server.py`
-- [ ] Hỗ trợ `mirror_id` bypass VTON khi đẩy tiếp sang 3D ở `POST /jobs`
-- [ ] Cập nhật `web_app/colab_backend.ipynb` cài env `hairfast` khi bật cờ
-- [ ] Bổ sung và verify `tests/test_web_api.py`
+- [x] Thêm `GET /hair-presets` và `POST /tryon-2d` vào `web_app/backend/server.py`
+- [x] Hỗ trợ `mirror_id` bypass VTON khi đẩy tiếp sang 3D ở `POST /jobs`
+- [x] Cập nhật `web_app/colab_backend.ipynb` cài env `hairfast` khi bật cờ
+- [x] Bổ sung và verify `tests/test_web_api.py`
 
 ## Verification
 ```powershell

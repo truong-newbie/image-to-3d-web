@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Camera Kiosk and Virtual Mirror Web UI"
-status: pending
+status: completed
 priority: P1
 effort: "4h"
 dependencies: [2]
@@ -35,9 +35,9 @@ Nâng cấp giao diện `web_app/frontend` để người dùng có thể upload
 4. Viết unit test `tests/virtual_mirror_ui.test.mjs` cho `camera_capture.mjs`, chạy `node --check`, `node --test`, `python -m unittest`, và test thực tế trên Chrome + Colab L4.
 
 ## Todo
-- [ ] Tạo `web_app/frontend/camera_capture.mjs` và `tests/virtual_mirror_ui.test.mjs`
-- [ ] Cập nhật HTML/CSS/JS chế độ `mirror2d` (Camera Kiosk + Preset Hair + 2D Preview + nút Dựng 3D)
-- [ ] Kiểm tra Node test, unittest và chạy nghiệm thu thực tế trên Chrome + Colab L4
+- [x] Tạo `web_app/frontend/camera_capture.mjs` và `tests/virtual_mirror_ui.test.mjs`
+- [x] Cập nhật HTML/CSS/JS chế độ `mirror2d` (Camera Kiosk + Preset Hair + 2D Preview + nút Dựng 3D)
+- [x] Kiểm tra Node test, unittest và chạy nghiệm thu thực tế trên Chrome + Colab L4
 
 ## Verification
 ```powershell

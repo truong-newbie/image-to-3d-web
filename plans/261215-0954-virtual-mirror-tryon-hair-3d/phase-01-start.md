@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Hair Presets Catalog and 2D Virtual Mirror Pipeline"
-status: pending
+status: completed
 priority: P1
 effort: "4h"
 dependencies: []
@@ -31,9 +31,9 @@ Xây dựng bộ preset kiểu tóc mẫu chuẩn hóa và module `character_pip
 4. Viết unit test `tests/test_virtual_mirror_2d.py` kiểm tra preset resolution, head crop box clamping, feathered head blending (pixel khớp outside mask, thay đổi inside mask), và `--dry-run`.
 
 ## Todo
-- [ ] Tạo bộ preset tóc mẫu và `manifest.json` dưới `character_pipeline/assets/hair_presets/`
-- [ ] Cài đặt `character_pipeline/virtual_mirror_2d.py` (crop/blend đầu + HairFastGAN + FASHN VTON + CLI)
-- [ ] Viết và chạy pass `tests/test_virtual_mirror_2d.py`
+- [x] Tạo bộ preset tóc mẫu và `manifest.json` dưới `character_pipeline/assets/hair_presets/`
+- [x] Cài đặt `character_pipeline/virtual_mirror_2d.py` (crop/blend đầu + HairFastGAN + FASHN VTON + CLI)
+- [x] Viết và chạy pass `tests/test_virtual_mirror_2d.py`
 
 ## Verification
 ```powershell

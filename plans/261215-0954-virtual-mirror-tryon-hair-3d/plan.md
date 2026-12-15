@@ -1,7 +1,7 @@
 ---
 title: "Gương Thử Đồ Ảo 2D + Thay Tóc Preset + Tùy Chọn Dựng 3D"
 description: "Cho phép upload ảnh toàn thân hoặc chụp camera trực tiếp, chọn bộ kiểu tóc preset (HairFastGAN) + thay trang phục (FASHN VTON v1.5) ra ảnh 2D nhanh, kèm nút tùy chọn dựng tiếp mô hình 3D (.glb) qua Zero123++ + TRELLIS-MV."
-status: pending
+status: completed
 priority: P1
 effort: "1d"
 tags: [virtual-mirror, hairfastgan, fashn-vton, trellis, camera-kiosk]
