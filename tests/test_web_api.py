@@ -227,6 +227,8 @@ def test_cancelling_running_job_cleans_up_after_gpu_returns(api):
 
 
 def test_garment_mode_validation_and_dispatch(api, monkeypatch):
+    from pathlib import Path
+
     client, server, output = api
     bad = client.post(
         "/jobs",
@@ -290,7 +292,7 @@ def test_garment_mode_validation_and_dispatch(api, monkeypatch):
         )
         assert res.status_code == 200
         job = wait_done(client, res.json()["job_id"])
-        assert job["status"] == "done"
+        assert job["status"] == "done", f"{mode} failed: {job.get('error')}"
         assert client.get(job["downloads"]["glb"]).status_code == 200
         assert client.get(job["downloads"]["stl"]).status_code == 200
 
