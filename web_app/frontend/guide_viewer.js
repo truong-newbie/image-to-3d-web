@@ -357,8 +357,9 @@ class GuideViewer {
     draco.setDecoderPath(DRACO_PATH);
     const loader = new GLTFLoader();
     loader.setDRACOLoader(draco);
+    const sep = spec.glb.includes("?") ? "&" : "?";
     loader.load(
-      spec.glb,
+      `${spec.glb}${sep}v=realistic1`,
       (gltf) => {
         this._installGltf(gltf, false, spec.glb);
         draco.dispose();
