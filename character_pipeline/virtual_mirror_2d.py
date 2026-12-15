@@ -203,7 +203,11 @@ def run_hairfast_transfer(
         "del hf; gc.collect(); "
         "torch.cuda.empty_cache() if torch.cuda.is_available() else None"
     )
-    subprocess.run([py_bin, "-c", script], cwd=str(repo_dir), check=True)
+    try:
+        subprocess.run([py_bin, "-c", script], cwd=str(repo_dir), capture_output=True, text=True, check=True)
+    except subprocess.CalledProcessError as exc:
+        tail = ((exc.stderr or "") + "\n" + (exc.stdout or "")).strip()[-800:]
+        raise RuntimeError(f"HairFastGAN lỗi (exit {exc.returncode}): {tail}") from exc
     with Image.open(out_face) as edited:
         return edited.convert("RGB")
 

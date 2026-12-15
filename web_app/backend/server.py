@@ -123,7 +123,9 @@ def _run_fashn_tryon_image(
         if not Path(fashn_py).exists():
             raise RuntimeError("FASHN VTON chưa được cài trong môi trường hiện tại.")
         script = (
-            "from pathlib import Path; from PIL import Image; "
+            "import sys; from pathlib import Path; from PIL import Image; "
+            "fsrc = Path('/content/fashn-vton-1.5/src'); "
+            "fsrc.exists() and sys.path.insert(0, str(fsrc)); "
             "from fashn_vton import TryOnPipeline; "
             "from character_pipeline.static_garment_3d import prepare_square_rgba; "
             f"vton = TryOnPipeline(weights_dir={str(weights_dir)!r}); "
@@ -133,7 +135,18 @@ def _run_fashn_tryon_image(
             f"img.save({str(job_dir / 'char_custom.png')!r}); "
             f"prepare_square_rgba(img, size=1024).save({str(rgba_path)!r})"
         )
-        subprocess.run([fashn_py, "-c", script], cwd=str(TRELLIS_ROOT), check=True)
+        if pipeline is not None and hasattr(pipeline, "cpu"):
+            pipeline.cpu()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        try:
+            subprocess.run([fashn_py, "-c", script], cwd=str(TRELLIS_ROOT), capture_output=True, text=True, check=True)
+        except subprocess.CalledProcessError as exc:
+            tail = ((exc.stderr or "") + "\n" + (exc.stdout or "")).strip()[-800:]
+            raise RuntimeError(f"FASHN VTON lỗi (exit {exc.returncode}): {tail}") from exc
+        finally:
+            if pipeline is not None and hasattr(pipeline, "cuda"):
+                pipeline.cuda()
         return rgba_path
 
 
