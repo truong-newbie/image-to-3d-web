@@ -97,9 +97,18 @@ def prepare_square_rgba(image: Image.Image, size: int = 1024, rembg_session: Any
     return canvas
 
 
-def slice_zero123_grid(grid_image: Image.Image, cols: int = 3, rows: int = 2) -> List[Image.Image]:
-    """Crop a 3x2 Zero123++ output sheet into 6 individual PIL view images."""
+def slice_zero123_grid(
+    grid_image: Image.Image,
+    cols: Optional[int] = None,
+    rows: Optional[int] = None,
+) -> List[Image.Image]:
+    """Crop a Zero123++ output sheet (default 2x3 portrait or 3x2 landscape) into individual views."""
     w, h = grid_image.size
+    if cols is None or rows is None:
+        if h >= w:
+            cols, rows = 2, 3
+        else:
+            cols, rows = 3, 2
     tile_w = max(1, w // cols)
     tile_h = max(1, h // rows)
     views: List[Image.Image] = []

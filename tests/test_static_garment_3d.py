@@ -40,6 +40,11 @@ class StaticGarment3DTests(unittest.TestCase):
         self.assertGreater(out.getpixel((256, 256))[3], 200)
 
     def test_slice_zero123_grid_and_multiview_set(self):
+        portrait_sheet = Image.new("RGB", (640, 960), (255, 255, 255))
+        portrait_tiles = slice_zero123_grid(portrait_sheet)
+        self.assertEqual(len(portrait_tiles), 6)
+        self.assertEqual(portrait_tiles[0].size, (320, 320))
+
         sheet = Image.new("RGB", (960, 640), (255, 255, 255))
         tiles = slice_zero123_grid(sheet)
         self.assertEqual(len(tiles), 6)
@@ -47,7 +52,7 @@ class StaticGarment3DTests(unittest.TestCase):
 
         class FakeZero123:
             def __call__(self, img, num_inference_steps=28):
-                return type("Out", (), {"images": [sheet]})()
+                return type("Out", (), {"images": [portrait_sheet]})()
 
         front = Image.new("RGBA", (512, 512), (10, 20, 30, 255))
         views = generate_multiview_set(front, zero123_pipe=FakeZero123())

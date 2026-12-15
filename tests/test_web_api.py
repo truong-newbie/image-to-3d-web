@@ -275,8 +275,7 @@ def test_garment_mode_validation_and_dispatch(api, monkeypatch):
     monkeypatch.setattr(sg, "run_trellis_multiview_static", fake_trellis_mv)
 
     # Ensure HUNYUAN_PYTHON env var doesn't bypass monkeypatched run_hunyuan_static
-    monkeypatch.delenv("HUNYUAN_PYTHON", raising=False)
-    monkeypatch.setattr(server.Path, "exists", Path.exists)
+    monkeypatch.setenv("HUNYUAN_PYTHON", str(output / "missing_hy_python"))
 
     for mode in ("hunyuan", "trellis_mv"):
         res = client.post(
