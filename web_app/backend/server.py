@@ -4,10 +4,12 @@ import os
 os.environ.setdefault("ATTN_BACKEND", "xformers")
 os.environ.setdefault("SPCONV_ALGO", "native")
 
+import gc
 import io
 import queue
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -36,6 +38,7 @@ OUTPUT_ROOT = Path(os.environ.get("TRELLIS_OUTPUT_DIR", str(TRELLIS_ROOT / "api_
 OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_FORMATS = {"glb", "stl", "obj", "ply"}
+VALID_GARMENT_MODES = {"", "hunyuan", "trellis_mv"}
 MEDIA_TYPES = {
     "glb": "model/gltf-binary",
     "stl": "model/stl",
@@ -73,6 +76,178 @@ def _safe_job_name(value: str, job_id: str) -> str:
     return name[:120] or f"trellis_{job_id}"
 
 
+def _run_fashn_tryon_image(
+    garment_path: Path,
+    gender: str,
+    category: str,
+    job_dir: Path,
+) -> Path:
+    """Dress the built-in canonical person template with `garment_path` and save 1024px RGBA."""
+    from character_pipeline.static_garment_3d import prepare_square_rgba, resolve_person_template
+
+    rgba_path = job_dir / "char_custom_rgba.png"
+    weights_dir = Path(
+        os.environ.get(
+            "FASHN_WEIGHTS_DIR",
+            str(TRELLIS_ROOT / "comfy_character_pipeline/weights/fashn_vton_1_5"),
+        )
+    )
+    try:
+        from fashn_vton import TryOnPipeline  # type: ignore
+
+        person_img = Image.open(resolve_person_template(gender)).convert("RGB")
+        garment_img = Image.open(garment_path).convert("RGB")
+        vton = TryOnPipeline(weights_dir=str(weights_dir))
+        dressed_rgb = vton(
+            person_image=person_img,
+            garment_image=garment_img,
+            category=category,
+            num_timesteps=20,
+            seed=42,
+        ).images[0]
+        del vton
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        dressed_rgb.save(job_dir / "char_custom.png")
+        prepare_square_rgba(dressed_rgb, size=1024).save(rgba_path)
+        return rgba_path
+    except ImportError:
+        fashn_py = os.environ.get("FASHN_PYTHON", "/usr/bin/python3")
+        if not Path(fashn_py).exists():
+            raise RuntimeError("FASHN VTON chưa được cài trong môi trường hiện tại.")
+        script = (
+            "from pathlib import Path; from PIL import Image; "
+            "from fashn_vton import TryOnPipeline; "
+            "from character_pipeline.static_garment_3d import prepare_square_rgba, resolve_person_template; "
+            f"vton = TryOnPipeline(weights_dir={str(weights_dir)!r}); "
+            f"p = Image.open(resolve_person_template({gender!r})).convert('RGB'); "
+            f"g = Image.open({str(garment_path)!r}).convert('RGB'); "
+            f"img = vton(person_image=p, garment_image=g, category={category!r}, num_timesteps=20, seed=42).images[0]; "
+            f"img.save({str(job_dir / 'char_custom.png')!r}); "
+            f"prepare_square_rgba(img, size=1024).save({str(rgba_path)!r})"
+        )
+        subprocess.run([fashn_py, "-c", script], cwd=str(TRELLIS_ROOT), check=True)
+        return rgba_path
+
+
+def _process_garment_job(task: dict) -> None:
+    """Process a static garment-to-3D job using either Hunyuan3D-2 or Zero123++ + TRELLIS-MV."""
+    from character_pipeline.static_garment_3d import run_hunyuan_static, run_trellis_multiview_static
+
+    job_id = task["job_id"]
+    job_dir = Path(task["job_dir"])
+    garment_mode = task["garment_mode"]
+    gender = task.get("model_gender", "female")
+    category = task.get("garment_category", "one-pieces")
+    simplify = float(task.get("simplify", 0.90))
+    texture_size = int(task.get("texture_size", 2048))
+    seed = int(task.get("seed", 1))
+    multi_algo = task.get("multi_algo", "stochastic")
+
+    garment_path = next(
+        (p for p in sorted(job_dir.iterdir()) if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}),
+        None,
+    )
+    if garment_path is None:
+        raise RuntimeError("Không tìm thấy ảnh trang phục đầu vào.")
+
+    _update_job(job_id, status="processing", step="Đang thử đồ lên người mẫu (FASHN VTON)...")
+    rgba_path = _run_fashn_tryon_image(garment_path, gender, category, job_dir)
+    if _cancel_requested(job_id):
+        return
+
+    glb_path = job_dir / "model.glb"
+    if garment_mode == "hunyuan":
+        _update_job(job_id, status="processing", step="Đang dựng nhân vật 3D với Hunyuan3D-2...")
+        hy_py = os.environ.get("HUNYUAN_PYTHON", "/content/miniconda3/envs/hunyuan/bin/python")
+        if Path(hy_py).exists():
+            subprocess.run(
+                [
+                    hy_py,
+                    "-m",
+                    "character_pipeline.static_garment_3d",
+                    "--gender",
+                    gender,
+                    "--category",
+                    category,
+                    "--garment",
+                    str(garment_path),
+                    "--dressed-rgba",
+                    str(rgba_path),
+                    "--engine",
+                    "hunyuan",
+                    "--out-dir",
+                    str(job_dir),
+                    "--seed",
+                    str(seed),
+                ],
+                cwd=str(TRELLIS_ROOT),
+                check=True,
+            )
+            produced_glb = job_dir / "static_hunyuan.glb"
+            if produced_glb.exists():
+                shutil.move(str(produced_glb), str(glb_path))
+        else:
+            dressed_rgba = Image.open(rgba_path).convert("RGBA")
+            run_hunyuan_static(dressed_rgba, glb_path)
+    else:
+        _update_job(job_id, status="processing", step="Đang tạo đa góc nhìn (Zero123++) + TRELLIS...")
+        z123 = None
+        try:
+            from diffusers import DiffusionPipeline, EulerAncestralDiscreteScheduler  # type: ignore
+
+            z123 = DiffusionPipeline.from_pretrained(
+                "sudo-ai/zero123plus-v1.2",
+                custom_pipeline="sudo-ai/zero123plus-pipeline",
+                torch_dtype=torch.float16,
+            )
+            z123.scheduler = EulerAncestralDiscreteScheduler.from_config(
+                z123.scheduler.config,
+                timestep_spacing="trailing",
+            )
+            if torch.cuda.is_available():
+                z123.to("cuda")
+        except Exception:
+            z123 = None
+
+        dressed_rgba = Image.open(rgba_path).convert("RGBA")
+        try:
+            run_trellis_multiview_static(
+                dressed_rgba,
+                glb_path,
+                trellis_pipeline=pipeline,
+                zero123_pipe=z123,
+                seed=seed,
+                simplify=simplify,
+                texture_size=texture_size,
+                multi_algo=multi_algo,
+            )
+        finally:
+            if z123 is not None:
+                del z123
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+    if _cancel_requested(job_id):
+        return
+
+    _update_job(job_id, status="processing", step="Đang xuất STL/OBJ/PLY...", preview_ready=True)
+    mesh = trimesh.load(str(glb_path), force="mesh")
+    for fmt in ("stl", "obj", "ply"):
+        mesh.export(str(job_dir / f"model.{fmt}"))
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    _update_job(
+        job_id,
+        status="done",
+        step="Hoàn tất",
+        finished_at=time.time(),
+        preview_ready=True,
+    )
+
+
 def _process_single_job(task: dict) -> None:
     job_id = task["job_id"]
     job_dir = Path(task["job_dir"])
@@ -81,6 +256,9 @@ def _process_single_job(task: dict) -> None:
     simplify = task["simplify"]
     texture_size = task["texture_size"]
     seed = task["seed"]
+    if task.get("garment_mode"):
+        _process_garment_job(task)
+        return
 
     images = []
     for idx in range(image_count):
@@ -247,6 +425,9 @@ async def create_job(
     simplify: float = Form(0.95),
     texture_size: int = Form(1024),
     seed: int = Form(1),
+    garment_mode: str = Form(""),
+    model_gender: str = Form("female"),
+    garment_category: str = Form("one-pieces"),
 ) -> dict:
     if pipeline is None:
         raise HTTPException(status_code=503, detail="Model chưa tải xong, vui lòng đợi thêm.")
@@ -327,6 +508,19 @@ async def create_job(
             "finished_at": None,
         }
 
+    normalized_garment_mode = str(garment_mode or "").strip().lower()
+    if normalized_garment_mode not in VALID_GARMENT_MODES:
+        raise HTTPException(status_code=400, detail="garment_mode không hợp lệ (hunyuan hoặc trellis_mv).")
+    normalized_gender = str(model_gender or "female").strip().lower()
+    normalized_category = str(garment_category or "one-pieces").strip().lower()
+    if normalized_garment_mode:
+        from character_pipeline.static_garment_3d import validate_static_garment_args
+
+        try:
+            validate_static_garment_args(normalized_gender, normalized_category, normalized_garment_mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     try:
         job_queue.put_nowait(
             {
@@ -337,6 +531,9 @@ async def create_job(
                 "simplify": simplify_clamped,
                 "texture_size": tex_size,
                 "seed": int(seed),
+                "garment_mode": normalized_garment_mode,
+                "model_gender": normalized_gender,
+                "garment_category": normalized_category,
             }
         )
     except queue.Full as exc:

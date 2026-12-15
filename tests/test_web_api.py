@@ -224,3 +224,76 @@ def test_cancelling_running_job_cleans_up_after_gpu_returns(api):
         time.sleep(0.01)
     assert client.get(f"/jobs/{job_id}").status_code == 404
     assert not (output / job_id).exists()
+
+
+def test_garment_mode_validation_and_dispatch(api, monkeypatch):
+    client, server, output = api
+    bad = client.post(
+        "/jobs",
+        files={"files": ("garment.png", png_bytes(), "image/png")},
+        data={"garment_mode": "invalid_engine"},
+    )
+    assert bad.status_code == 400
+
+    bad_gender = client.post(
+        "/jobs",
+        files={"files": ("garment.png", png_bytes(), "image/png")},
+        data={"garment_mode": "hunyuan", "model_gender": "alien"},
+    )
+    assert bad_gender.status_code == 400
+
+    calls = []
+
+    def fake_vton(garment_path, gender, category, job_dir):
+        calls.append(("vton", gender, category))
+        out = job_dir / "char_custom_rgba.png"
+        out.write_bytes(png_bytes())
+        return out
+
+    def fake_hunyuan(rgba, out_glb):
+        calls.append(("hunyuan", str(out_glb)))
+        out_glb.parent.mkdir(parents=True, exist_ok=True)
+        out_glb.write_bytes(b"glTF-hunyuan")
+        return out_glb
+
+    def fake_trellis_mv(rgba, out_glb, **kwargs):
+        calls.append(("trellis_mv", str(out_glb)))
+        out_glb.parent.mkdir(parents=True, exist_ok=True)
+        out_glb.write_bytes(b"glTF-trellis-mv")
+        return out_glb
+
+    class FakeLoadedMesh:
+        def export(self, path):
+            Path(path).write_bytes(b"exported")
+
+    import character_pipeline.static_garment_3d as sg
+
+    monkeypatch.setattr(server, "_run_fashn_tryon_image", fake_vton)
+    monkeypatch.setattr(server, "HUNYUAN_PYTHON", "/nonexistent/python", raising=False)
+    monkeypatch.setattr(server.trimesh, "load", lambda *a, **kw: FakeLoadedMesh(), raising=False)
+    monkeypatch.setattr(sg, "run_hunyuan_static", fake_hunyuan)
+    monkeypatch.setattr(sg, "run_trellis_multiview_static", fake_trellis_mv)
+
+    # Ensure HUNYUAN_PYTHON env var doesn't bypass monkeypatched run_hunyuan_static
+    monkeypatch.delenv("HUNYUAN_PYTHON", raising=False)
+    monkeypatch.setattr(server.Path, "exists", Path.exists)
+
+    for mode in ("hunyuan", "trellis_mv"):
+        res = client.post(
+            "/jobs",
+            files={"files": ("garment.png", png_bytes(), "image/png")},
+            data={
+                "name": f"Áo dài {mode}",
+                "garment_mode": mode,
+                "model_gender": "female",
+                "garment_category": "one-pieces",
+            },
+        )
+        assert res.status_code == 200
+        job = wait_done(client, res.json()["job_id"])
+        assert job["status"] == "done"
+        assert client.get(job["downloads"]["glb"]).status_code == 200
+        assert client.get(job["downloads"]["stl"]).status_code == 200
+
+    assert any(c[0] == "hunyuan" for c in calls)
+    assert any(c[0] == "trellis_mv" for c in calls)

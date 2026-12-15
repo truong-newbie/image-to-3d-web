@@ -84,6 +84,47 @@
                 <span>Dựng Khung tranh, Khối chóp 4 mặt hoặc Khối hộp / Bia 3D ngay lập tức</span>
               </div>
             </label>
+            <label class="mode-card">
+              <input type="radio" name="workflowType" value="garment3d" />
+              <div>
+                <strong>Người mặc quần áo 3D (chỉ 1 ảnh áo/váy — Colab L4)</strong>
+                <span>Thử đồ lên người mẫu sẵn (Nam/Nữ) rồi dựng 3D tĩnh để so sánh Hướng 1 (Hunyuan3D-2) &amp; Hướng 3 (Zero123++ + TRELLIS)</span>
+              </div>
+            </label>
+          </div>
+
+          <div id="garment3dBox" class="sub-mode-box hidden">
+            <div class="mode-title">Cấu hình Người mặc quần áo 3D (không cần upload ảnh người):</div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px;">
+              <label style="display:flex; flex-direction:column; gap:4px; font-size:13px;">
+                <span>Người mẫu dựng sẵn</span>
+                <select id="garmentGenderSelect" class="btn btn-small" style="text-align:left;">
+                  <option value="female" selected>Nữ (female_apose)</option>
+                  <option value="male">Nam (male_apose)</option>
+                </select>
+              </label>
+              <label style="display:flex; flex-direction:column; gap:4px; font-size:13px;">
+                <span>Loại trang phục</span>
+                <select id="garmentCategorySelect" class="btn btn-small" style="text-align:left;">
+                  <option value="one-pieces" selected>Áo dài / Váy liền (one-pieces)</option>
+                  <option value="tops">Áo / Áo khoác / Vest (tops)</option>
+                  <option value="bottoms">Quần / Chân váy (bottoms)</option>
+                </select>
+              </label>
+              <label style="display:flex; flex-direction:column; gap:4px; font-size:13px;">
+                <span>Engine dựng 3D</span>
+                <select id="garmentEngineSelect" class="btn btn-small" style="text-align:left;">
+                  <option value="both" selected>Cả 2 (So sánh Hướng 1 &amp; Hướng 3)</option>
+                  <option value="hunyuan">Hướng 1: Hunyuan3D-2</option>
+                  <option value="trellis_mv">Hướng 3: Zero123++ + TRELLIS</option>
+                </select>
+              </label>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+              <span style="font-size:12px; color:#475569;">Xem ngay kết quả mẫu (0đ GPU):</span>
+              <button id="previewHunyuanSampleBtn" class="btn btn-secondary btn-small" type="button">Xem mẫu Hướng 1 (Hunyuan3D-2)</button>
+              <button id="previewTrellisMvSampleBtn" class="btn btn-secondary btn-small" type="button">Xem mẫu Hướng 3 (TRELLIS Multi-View)</button>
+            </div>
           </div>
 
           <div id="solidPresetBox" class="sub-mode-box hidden">
@@ -210,6 +251,8 @@
           <input id="openGlbInput" type="file" accept=".glb,model/gltf-binary" hidden />
           <button id="openGlbBtn" class="btn btn-secondary btn-small" type="button">Mở GLB từ máy</button>
           <button id="sampleBtn" class="btn btn-ghost btn-small" type="button">Thử mẫu 3D</button>
+          <button id="studioHunyuanSampleBtn" class="btn btn-ghost btn-small" type="button">Mẫu H1 (Hunyuan)</button>
+          <button id="studioTrellisMvSampleBtn" class="btn btn-ghost btn-small" type="button">Mẫu H3 (TRELLIS-MV)</button>
         </div>
 
         <!-- Danh sách chuyển nhanh các kết quả khi chạy hàng loạt -->

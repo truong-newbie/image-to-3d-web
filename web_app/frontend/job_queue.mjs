@@ -46,7 +46,12 @@ export class JobQueue {
         createdAt: Date.now(),
       };
       this.items.push(item);
-      this.pending.push({ item, files: task.files, multiAlgo: task.multiAlgo });
+      this.pending.push({
+        item,
+        files: task.files,
+        multiAlgo: task.multiAlgo,
+        extraFields: task.extraFields || null,
+      });
     }
     this._emit();
     this._pump();
@@ -165,7 +170,7 @@ export class JobQueue {
     }
   }
 
-  async _submitAndPoll({ item, files, multiAlgo }) {
+  async _submitAndPoll({ item, files, multiAlgo, extraFields }) {
     try {
       for (;;) {
         if (item.removed || item.cancelRequested) return;
@@ -173,6 +178,13 @@ export class JobQueue {
         files.forEach((file) => form.append("files", file));
         form.append("name", item.label);
         if (files.length > 1 && multiAlgo) form.append("multi_algo", multiAlgo);
+        if (extraFields && typeof extraFields === "object") {
+          Object.entries(extraFields).forEach(([key, value]) => {
+            if (value !== undefined && value !== null && value !== "") {
+              form.append(key, String(value));
+            }
+          });
+        }
         item.status = "submitting";
         item.step = "Đang gửi ảnh lên Colab...";
         this._emit();

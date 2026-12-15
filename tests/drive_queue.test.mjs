@@ -85,6 +85,36 @@ test("queue exposes a GLB as soon as the backend marks it ready", async () => {
   await until(() => queue.items[0]?.status === "done");
 });
 
+test("queue forwards extraFields such as garment_mode into FormData", async () => {
+  const storage = memoryStorage();
+  const captured = [];
+  const fetchImpl = async (_url, options = {}) => {
+    if (options.method === "POST") {
+      captured.push({
+        garment_mode: options.body?.get?.("garment_mode"),
+        model_gender: options.body?.get?.("model_gender"),
+        garment_category: options.body?.get?.("garment_category"),
+      });
+      return Response.json({ job_id: `job-${captured.length}` });
+    }
+    return Response.json({ status: "done", step: "Done", vertices: 10, faces: 6 });
+  };
+  const queue = new JobQueue({ storage, fetchImpl, pollIntervalMs: 0 });
+  queue.start();
+  queue.enqueue([
+    {
+      api: "https://api.example",
+      label: "[H1] Áo dài",
+      files: [new Blob(["garment"])],
+      extraFields: { garment_mode: "hunyuan", model_gender: "female", garment_category: "one-pieces" },
+    },
+  ]);
+  await until(() => queue.items.every((item) => item.status === "done"));
+  assert.deepEqual(captured, [
+    { garment_mode: "hunyuan", model_gender: "female", garment_category: "one-pieces" },
+  ]);
+});
+
 test("waiting jobs can be reordered, cancelled, and removed", async () => {
   const queue = new JobQueue({ storage: memoryStorage(), fetchImpl: () => new Promise(() => {}) });
   queue.start();

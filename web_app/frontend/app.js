@@ -110,6 +110,14 @@ const refreshLibraryBtn = document.getElementById("refreshLibraryBtn");
 const libraryUnavailableMsg = document.getElementById("libraryUnavailableMsg");
 const libraryEmptyMsg = document.getElementById("libraryEmptyMsg");
 const libraryGrid = document.getElementById("libraryGrid");
+const garment3dBox = document.getElementById("garment3dBox");
+const garmentGenderSelect = document.getElementById("garmentGenderSelect");
+const garmentCategorySelect = document.getElementById("garmentCategorySelect");
+const garmentEngineSelect = document.getElementById("garmentEngineSelect");
+const previewHunyuanSampleBtn = document.getElementById("previewHunyuanSampleBtn");
+const previewTrellisMvSampleBtn = document.getElementById("previewTrellisMvSampleBtn");
+const studioHunyuanSampleBtn = document.getElementById("studioHunyuanSampleBtn");
+const studioTrellisMvSampleBtn = document.getElementById("studioTrellisMvSampleBtn");
 
 let selectedFiles = [];
 let activeInputIndex = 0;
@@ -316,6 +324,7 @@ function renderThumbnails() {
     imageActions.classList.add("hidden");
     fileInfo.classList.add("hidden");
     syncEditorView();
+    syncGarment3dUi();
     return;
   }
 
@@ -372,6 +381,7 @@ function renderThumbnails() {
   }
   fileInfo.classList.remove("hidden");
   syncEditorView();
+  syncGarment3dUi();
 }
 
 function addFiles(fileList) {
@@ -787,10 +797,89 @@ async function createOfflineSolidModel() {
   }
 }
 
+async function openStaticUrlGlb(url, label) {
+  leaveCurrentResult();
+  const requestId = ++selectionToken;
+  studio.clear();
+  viewerEmpty.textContent = `Đang tải mẫu ${label}...`;
+  viewerEmpty.classList.remove("hidden");
+  resultSection.classList.add("hidden");
+  studioCanvas.scrollIntoView({ behavior: "smooth", block: "center" });
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) {
+      throw new Error(`Chưa có file mẫu (${resp.status}) tại ${url}.`);
+    }
+    const buffer = await resp.arrayBuffer();
+    if (requestId !== selectionToken) return;
+    const loaded = await studio.loadFromBuffer(buffer, { name: label, initialHeightMm: 170 });
+    if (!loaded || requestId !== selectionToken) return;
+    activeLibraryId = null;
+    activeArtifactSource = { kind: "trellis", preset: "trellis", solidParams: null, sourceFiles: [] };
+    viewerEmpty.classList.add("hidden");
+    resultSection.classList.remove("hidden");
+    originalDownloads.classList.add("hidden");
+    meshStats.textContent = `Mẫu so sánh: ${label}`;
+    renderLibraryGrid();
+    syncLibrarySaveBar();
+    updateStudioPanel();
+  } catch (error) {
+    if (requestId !== selectionToken) return;
+    viewerEmpty.textContent = "Chưa có file mẫu hoặc không tải được GLB.";
+    showError(error.message || "Không mở được mẫu 3D.");
+  }
+}
+
+function syncGarment3dUi() {
+  if (!garment3dBox) return;
+  const isGarment = getWorkflowType() === "garment3d" && selectedFiles.length > 0;
+  garment3dBox.classList.toggle("hidden", !isGarment);
+  if (isGarment) {
+    document.getElementById("solidPresetBox")?.classList.add("hidden");
+    document.getElementById("modeBox")?.classList.add("hidden");
+    document.getElementById("regionEditorBox")?.classList.add("hidden");
+    if (processBtn) {
+      processBtn.textContent = "Dựng người mặc đồ 3D (Colab L4)";
+    }
+  }
+}
+
+async function startGarment3dProcess() {
+  const api = getApiBase();
+  if (!api || isNotebookLink(api)) {
+    showError("Hãy nhập link API từ Cell 3 của colab_backend.ipynb để dựng người mặc đồ 3D.");
+    return;
+  }
+  const garmentFile = selectedFiles[activeInputIndex] || selectedFiles[0];
+  if (!garmentFile) return;
+  hideError();
+  const gender = garmentGenderSelect?.value || "female";
+  const category = garmentCategorySelect?.value || "one-pieces";
+  const engine = garmentEngineSelect?.value || "both";
+  const baseName = garmentFile.name.replace(/\.[^.]+$/, "") || "garment";
+  const targets = engine === "both" ? ["hunyuan", "trellis_mv"] : [engine];
+  const tasks = targets.map((mode) => ({
+    api,
+    label: mode === "hunyuan" ? `[H1 Hunyuan3D-2] ${baseName}` : `[H3 TRELLIS-MV] ${baseName}`,
+    files: [garmentFile],
+    multiAlgo: "stochastic",
+    extraFields: {
+      garment_mode: mode,
+      model_gender: gender,
+      garment_category: category,
+    },
+  }));
+  jobQueue.enqueue(tasks);
+}
+
 async function startProcess() {
   if (selectedFiles.length === 0 || isProcessing) return;
   if (getWorkflowType() === "frame") {
     await createOfflineSolidModel();
+    return;
+  }
+  if (getWorkflowType() === "garment3d") {
+    await startGarment3dProcess();
     return;
   }
 
@@ -892,7 +981,10 @@ clearAllBtn.addEventListener("click", () => {
   renderThumbnails();
 });
 workflowInputs.forEach((input) => {
-  input.addEventListener("change", () => syncEditorView());
+  input.addEventListener("change", () => {
+    syncEditorView();
+    syncGarment3dUi();
+  });
 });
 solidPresetInputs.forEach((input) => {
   input.addEventListener("change", () => {
@@ -924,6 +1016,10 @@ openGlbInput.addEventListener("change", (event) => {
   openGlbInput.value = "";
 });
 sampleBtn.addEventListener("click", openSample);
+previewHunyuanSampleBtn?.addEventListener("click", () => openStaticUrlGlb("./assets/samples/static_hunyuan_aodai.glb", "Hướng 1 — Hunyuan3D-2 (Áo dài)"));
+previewTrellisMvSampleBtn?.addEventListener("click", () => openStaticUrlGlb("./assets/samples/static_trellis_mv_aodai.glb", "Hướng 3 — Zero123++ + TRELLIS (Áo dài)"));
+studioHunyuanSampleBtn?.addEventListener("click", () => openStaticUrlGlb("./assets/samples/static_hunyuan_aodai.glb", "Hướng 1 — Hunyuan3D-2 (Áo dài)"));
+studioTrellisMvSampleBtn?.addEventListener("click", () => openStaticUrlGlb("./assets/samples/static_trellis_mv_aodai.glb", "Hướng 3 — Zero123++ + TRELLIS (Áo dài)"));
 toolButtons.forEach((button) => {
   button.addEventListener("click", () => studio.setMode(button.dataset.tool));
 });
