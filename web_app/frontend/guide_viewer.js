@@ -255,6 +255,26 @@ class GuideViewer {
   }
 
   _applyPresetOutfit(outfitKey) {
+    const isVroid = this.meshNames.includes("Body_core") && this.meshNames.includes("Hair");
+    if (!isVroid) {
+      this._disposePresetTextures();
+      this._restoreOriginalOutfitMaterials();
+      if (outfitKey === "original") return;
+      const tintHex = outfitKey === "vest" ? "#2d4b7a" : "#9e2a3b";
+      const tint = new THREE.Color(tintHex);
+      this.modelRoot?.traverse((obj) => {
+        if (!(obj.isMesh || obj.isSkinnedMesh) || obj.name !== "Outfit_top") return;
+        if (!this.originalMaterials.has(obj.uuid)) this.originalMaterials.set(obj.uuid, obj.material);
+        const baseMat = this.originalMaterials.get(obj.uuid);
+        const cloned = Array.isArray(baseMat) ? baseMat.map((m) => m.clone()) : baseMat.clone();
+        for (const m of Array.isArray(cloned) ? cloned : [cloned]) {
+          if (m.color) m.color.copy(tint);
+          m.needsUpdate = true;
+        }
+        obj.material = cloned;
+      });
+      return;
+    }
     const paths = presetOutfitTexturesFor(this.activeGender, outfitKey);
     if (!paths) {
       this._disposePresetTextures();
