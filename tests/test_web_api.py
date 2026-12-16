@@ -246,7 +246,7 @@ def test_garment_mode_validation_and_dispatch(api, monkeypatch):
 
     calls = []
 
-    def fake_vton(garment_path, gender, category, job_dir):
+    def fake_vton(garment_path, gender, category, job_dir, **_kwargs):
         calls.append(("vton", gender, category))
         out = job_dir / "char_custom_rgba.png"
         out.write_bytes(png_bytes())
