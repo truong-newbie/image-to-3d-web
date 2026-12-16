@@ -3,14 +3,14 @@ import { ImageRegionEditor } from "./image_editor.js";
 import { buildFramedArtwork } from "./frame_builder.js";
 import { buildSolidFromCanvases } from "./solid_builder.js";
 import { SOLID_PRESETS } from "./solid_math.mjs";
-import { JobQueue } from "./job_queue.mjs?v=queue-manage-1";
+import { JobQueue } from "./job_queue.mjs?v=mirror2d-3";
 import { GlbCache } from "./glb_cache.mjs?v=queue-manage-1";
 import {
   DEFAULT_HAIR_PRESETS,
   captureVideoFrameToBlob,
   formatCountdownText,
   isCameraSupported,
-} from "./camera_capture.mjs?v=mirror2d-1";
+} from "./camera_capture.mjs?v=mirror2d-3";
 import { clearDriveToken, requestDriveToken, uploadStlToDrive, validGoogleClientId } from "./drive_client.mjs?v=queue-fetch-1";
 import {
   artifactFileUrl,
@@ -154,6 +154,7 @@ let mirrorCountdownTimer = null;
 let selectedHairId = "keep";
 let hairPresetsList = DEFAULT_HAIR_PRESETS;
 let lastMirrorState = null;
+let lastMirrorObjectUrl = null;
 
 let selectedFiles = [];
 let activeInputIndex = 0;
@@ -255,7 +256,11 @@ function updateProcessBtnState() {
     return;
   }
   const api = getApiBase();
-  processBtn.textContent = "Thêm vào hàng đợi tạo 3D";
+  const labelByWorkflow = {
+    garment3d: "Dựng người mặc đồ 3D (Colab L4)",
+    mirror2d: isProcessing ? "Đang thử đồ & đổi tóc 2D..." : "Thử Đồ & Đổi Tóc 2D (~10–15s)",
+  };
+  processBtn.textContent = labelByWorkflow[workflow] || "Thêm vào hàng đợi tạo 3D";
   processBtn.disabled = isProcessing || selectedFiles.length === 0 || !api || isNotebookLink(api);
 }
 
@@ -464,6 +469,7 @@ async function checkServer() {
     const data = await res.json();
     if (data.model_loaded) {
       setStatus("online", `Sẵn sàng (${data.gpu})`);
+      void syncHairPresetsFromServer(api);
       return true;
     }
     setStatus("", `Đang tải model trên ${data.gpu}...`);
@@ -909,6 +915,24 @@ function setMirrorPersonFile(file, labelText = null) {
   }
 }
 
+async function syncHairPresetsFromServer(api) {
+  try {
+    const resp = await fetch(`${api}/hair-presets`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (Array.isArray(data.presets) && data.presets.length > 0) {
+      hairPresetsList = data.presets.map((p) => {
+        const preview = p.preview && p.preview.startsWith("/") ? `${api}${p.preview}` : p.preview;
+        return { ...p, preview };
+      });
+      if (!hairPresetsList.some((p) => p.id === selectedHairId)) selectedHairId = "keep";
+      renderMirrorHairGrid();
+    }
+  } catch {
+    // Giữ nguyên danh sách preset mặc định khi backend cũ chưa hỗ trợ /hair-presets
+  }
+}
+
 function renderMirrorHairGrid() {
   if (!mirrorHairGrid) return;
   mirrorHairGrid.innerHTML = "";
@@ -979,6 +1003,7 @@ function triggerMirrorCountdownCapture() {
     mirrorCountdownTimer = null;
     try {
       const blob = await captureVideoFrameToBlob(mirrorVideo, mirrorSnapCanvas, { mirror: true });
+      if (!mirrorCameraStream) return;
       const snapFile = new File([blob], `camera_${Date.now()}.jpg`, { type: "image/jpeg" });
       setMirrorPersonFile(snapFile, "Đã chụp từ Camera (tỷ lệ 3:4).");
       stopMirrorCamera();
@@ -1002,12 +1027,8 @@ function syncGarment3dUi() {
     document.getElementById("solidPresetBox")?.classList.add("hidden");
     document.getElementById("modeBox")?.classList.add("hidden");
     document.getElementById("regionEditorBox")?.classList.add("hidden");
-    if (processBtn) {
-      processBtn.textContent = isMirror
-        ? "Thử Đồ & Đổi Tóc 2D (~10–15s)"
-        : "Dựng người mặc đồ 3D (Colab L4)";
-    }
   }
+  updateProcessBtnState();
   if (!isMirror) stopMirrorCamera();
 }
 
@@ -1023,8 +1044,6 @@ async function startMirror2dProcess() {
   hideError();
   isProcessing = true;
   updateProcessBtnState();
-  const oldLabel = processBtn.textContent;
-  processBtn.textContent = "Đang thử đồ & đổi tóc 2D...";
 
   try {
     const form = new FormData();
@@ -1043,7 +1062,9 @@ async function startMirror2dProcess() {
     const imgResp = await fetch(`${api}${data.image_url}`);
     if (!imgResp.ok) throw new Error("Không tải được ảnh kết quả 2D từ Colab.");
     const blob = await imgResp.blob();
+    if (lastMirrorObjectUrl) URL.revokeObjectURL(lastMirrorObjectUrl);
     const objectUrl = URL.createObjectURL(blob);
+    lastMirrorObjectUrl = objectUrl;
     const resultFile = new File([blob], `${data.mirror_id}.png`, { type: "image/png" });
 
     lastMirrorState = { ...data, api, resultFile, garmentName: garmentFile.name };
@@ -1058,7 +1079,6 @@ async function startMirror2dProcess() {
     showError(err.message || "Thử đồ 2D thất bại.");
   } finally {
     isProcessing = false;
-    processBtn.textContent = oldLabel;
     updateProcessBtnState();
   }
 }
@@ -1267,7 +1287,16 @@ quickMirrorDemoBtn?.addEventListener("click", async () => {
 mirrorUploadPersonBtn?.addEventListener("click", () => mirrorPersonInput?.click());
 mirrorPersonInput?.addEventListener("change", (e) => {
   const f = e.target.files?.[0];
-  if (f) setMirrorPersonFile(f);
+  if (f) {
+    if (!f.type.startsWith("image/")) {
+      showError("Ảnh người toàn thân phải là PNG, JPG hoặc WEBP.");
+    } else if (f.size > MAX_FILE_BYTES) {
+      showError(`Ảnh ${f.name} vượt quá giới hạn 10 MB.`);
+    } else {
+      hideError();
+      setMirrorPersonFile(f);
+    }
+  }
   mirrorPersonInput.value = "";
 });
 mirrorOpenCamBtn?.addEventListener("click", openMirrorCamera);
@@ -1283,7 +1312,7 @@ mirrorTo3dBtn?.addEventListener("click", () => {
   jobQueue.enqueue([
     {
       api: lastMirrorState.api,
-      label: `[Mirror->3D] ${base}`,
+      label: `[Mirror 3D] ${base}`,
       files: [lastMirrorState.resultFile],
       multiAlgo: "stochastic",
       extraFields: {

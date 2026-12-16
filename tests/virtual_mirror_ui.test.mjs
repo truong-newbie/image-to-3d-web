@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_HAIR_PRESETS,
+  captureVideoFrameToBlob,
   computeCoverCropRect,
   formatCountdownText,
   isCameraSupported,
@@ -25,4 +26,11 @@ test("formatCountdownText and isCameraSupported behave predictably", () => {
 test("DEFAULT_HAIR_PRESETS keeps 'keep' first and declares 6 entries", () => {
   assert.equal(DEFAULT_HAIR_PRESETS[0].id, "keep");
   assert.equal(DEFAULT_HAIR_PRESETS.length, 6);
+});
+
+test("captureVideoFrameToBlob rejects when video dimensions are not ready", async () => {
+  await assert.rejects(
+    () => captureVideoFrameToBlob({ videoWidth: 0, videoHeight: 0 }, {}),
+    /Camera chưa sẵn sàng/,
+  );
 });

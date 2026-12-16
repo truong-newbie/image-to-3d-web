@@ -265,11 +265,17 @@ def test_garment_mode_validation_and_dispatch(api, monkeypatch):
         return out_glb
 
     class FakeLoadedMesh:
+        vertices = [0] * 12
+        faces = [0] * 8
+        extents = [1.0, 1.7, 0.4]
+
         def export(self, path):
             Path(path).write_bytes(b"exported")
 
     import character_pipeline.static_garment_3d as sg
 
+    rotations = []
+    monkeypatch.setattr(server.trimesh.transformations, "rotation_matrix", lambda ang, axis: rotations.append((ang, list(axis))), raising=False)
     monkeypatch.setattr(server, "_run_fashn_tryon_image", fake_vton)
     monkeypatch.setattr(server, "_load_zero123_pipeline", lambda: None)
     monkeypatch.setattr(server, "HUNYUAN_PYTHON", "/nonexistent/python", raising=False)
@@ -294,11 +300,15 @@ def test_garment_mode_validation_and_dispatch(api, monkeypatch):
         assert res.status_code == 200
         job = wait_done(client, res.json()["job_id"])
         assert job["status"] == "done", f"{mode} failed: {job.get('error')}"
+        assert job["vertices"] == 12
+        assert job["faces"] == 8
+        assert job["extents_xyz"] == [1.0, 1.7, 0.4]
         assert client.get(job["downloads"]["glb"]).status_code == 200
         assert client.get(job["downloads"]["stl"]).status_code == 200
 
     assert any(c[0] == "hunyuan" for c in calls)
     assert any(c[0] == "trellis_mv" for c in calls)
+    assert len(rotations) >= 2
 
 
 def test_hair_presets_and_tryon_2d_handoff(api, monkeypatch):

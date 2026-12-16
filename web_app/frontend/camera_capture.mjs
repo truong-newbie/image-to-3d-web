@@ -37,8 +37,11 @@ export async function captureVideoFrameToBlob(videoEl, canvasEl, opts = {}) {
   const outW = Number(opts.width) || 768;
   const outH = Number(opts.height) || 1024;
   const mirror = opts.mirror !== false;
-  const srcW = videoEl?.videoWidth || outW;
-  const srcH = videoEl?.videoHeight || outH;
+  const srcW = Number(videoEl?.videoWidth) || 0;
+  const srcH = Number(videoEl?.videoHeight) || 0;
+  if (srcW <= 0 || srcH <= 0) {
+    throw new Error("Camera chưa sẵn sàng khung hình, vui lòng thử lại sau 1 giây.");
+  }
   const crop = computeCoverCropRect(srcW, srcH, outW / outH);
 
   canvasEl.width = outW;

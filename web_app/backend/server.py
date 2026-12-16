@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -41,7 +41,8 @@ OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
 ALLOWED_FORMATS = {"glb", "stl", "obj", "ply"}
 VALID_GARMENT_MODES = {"", "hunyuan", "trellis_mv"}
 MIRROR_ID_RE = re.compile(r"^mirror_[a-f0-9]{10}$")
-tryon_lock = threading.Lock()
+gpu_lock = threading.Lock()
+tryon_semaphore = threading.Semaphore(2)
 MEDIA_TYPES = {
     "glb": "model/gltf-binary",
     "stl": "model/stl",
@@ -79,6 +80,46 @@ def _safe_job_name(value: str, job_id: str) -> str:
     return name[:120] or f"trellis_{job_id}"
 
 
+@contextmanager
+def _offload_trellis_to_cpu():
+    """Temporarily move TRELLIS pipeline off CUDA so secondary GPU models have full VRAM."""
+    moved = False
+    if pipeline is not None and hasattr(pipeline, "cpu"):
+        pipeline.cpu()
+        moved = True
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    try:
+        yield
+    finally:
+        if moved and pipeline is not None and hasattr(pipeline, "cuda"):
+            pipeline.cuda()
+
+
+def _extract_mesh_stats(mesh_obj) -> tuple:
+    """Safely extract (extents_xyz, vertices, faces) from a Trimesh, Scene, or test fake."""
+    raw_extents = getattr(mesh_obj, "extents", None)
+    extents = [round(float(v), 5) for v in raw_extents] if raw_extents is not None else None
+    verts = getattr(mesh_obj, "vertices", None)
+    faces = getattr(mesh_obj, "faces", None)
+    v_count = int(len(verts)) if verts is not None else None
+    f_count = int(len(faces)) if faces is not None else None
+    return extents, v_count, f_count
+
+
+def _export_zup_stl(mesh_obj, out_stl: Path) -> None:
+    """Rotate Y-up mesh (+pi/2 around X) to Z-up before exporting STL for 3D printing."""
+    verts = getattr(mesh_obj, "vertices", None)
+    faces = getattr(mesh_obj, "faces", None)
+    if verts is not None and faces is not None and hasattr(trimesh, "Trimesh"):
+        stl_mesh = trimesh.Trimesh(vertices=verts.copy(), faces=faces.copy())
+        if hasattr(stl_mesh, "apply_transform") and hasattr(trimesh, "transformations"):
+            stl_mesh.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+        stl_mesh.export(str(out_stl))
+    else:
+        mesh_obj.export(str(out_stl))
+
+
 def _run_fashn_tryon_image(
     garment_path: Path,
     gender: str,
@@ -98,56 +139,51 @@ def _run_fashn_tryon_image(
             str(TRELLIS_ROOT / "comfy_character_pipeline/weights/fashn_vton_1_5"),
         )
     )
-    try:
-        from fashn_vton import TryOnPipeline  # type: ignore
+    with _offload_trellis_to_cpu():
+        try:
+            from fashn_vton import TryOnPipeline  # type: ignore
 
-        person_img = Image.open(target_person).convert("RGB")
-        garment_img = Image.open(garment_path).convert("RGB")
-        vton = TryOnPipeline(weights_dir=str(weights_dir))
-        dressed_rgb = vton(
-            person_image=person_img,
-            garment_image=garment_img,
-            category=category,
-            num_timesteps=20,
-            seed=int(seed),
-        ).images[0]
-        del vton
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        dressed_rgb.save(job_dir / "char_custom.png")
-        prepare_square_rgba(dressed_rgb, size=1024).save(rgba_path)
-        return rgba_path
-    except ImportError:
-        fashn_py = os.environ.get("FASHN_PYTHON", "/usr/bin/python3")
-        if not Path(fashn_py).exists():
-            raise RuntimeError("FASHN VTON chưa được cài trong môi trường hiện tại.")
-        script = (
-            "import sys; from pathlib import Path; from PIL import Image; "
-            "fsrc = Path('/content/fashn-vton-1.5/src'); "
-            "fsrc.exists() and sys.path.insert(0, str(fsrc)); "
-            "from fashn_vton import TryOnPipeline; "
-            "from character_pipeline.static_garment_3d import prepare_square_rgba; "
-            f"vton = TryOnPipeline(weights_dir={str(weights_dir)!r}); "
-            f"p = Image.open({str(target_person)!r}).convert('RGB'); "
-            f"g = Image.open({str(garment_path)!r}).convert('RGB'); "
-            f"img = vton(person_image=p, garment_image=g, category={category!r}, num_timesteps=20, seed={int(seed)}).images[0]; "
-            f"img.save({str(job_dir / 'char_custom.png')!r}); "
-            f"prepare_square_rgba(img, size=1024).save({str(rgba_path)!r})"
-        )
-        if pipeline is not None and hasattr(pipeline, "cpu"):
-            pipeline.cpu()
+            person_img = Image.open(target_person).convert("RGB")
+            garment_img = Image.open(garment_path).convert("RGB")
+            vton = TryOnPipeline(weights_dir=str(weights_dir))
+            dressed_rgb = vton(
+                person_image=person_img,
+                garment_image=garment_img,
+                category=category,
+                num_timesteps=20,
+                seed=int(seed),
+            ).images[0]
+            del vton
+            gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-        try:
-            subprocess.run([fashn_py, "-c", script], cwd=str(TRELLIS_ROOT), capture_output=True, text=True, check=True)
-        except subprocess.CalledProcessError as exc:
-            tail = ((exc.stderr or "") + "\n" + (exc.stdout or "")).strip()[-800:]
-            raise RuntimeError(f"FASHN VTON lỗi (exit {exc.returncode}): {tail}") from exc
-        finally:
-            if pipeline is not None and hasattr(pipeline, "cuda"):
-                pipeline.cuda()
-        return rgba_path
+            dressed_rgb.save(job_dir / "char_custom.png")
+            prepare_square_rgba(dressed_rgb, size=1024).save(rgba_path)
+            return rgba_path
+        except ImportError:
+            fashn_py = os.environ.get("FASHN_PYTHON", "/usr/bin/python3")
+            if not Path(fashn_py).exists():
+                raise RuntimeError("FASHN VTON chưa được cài trong môi trường hiện tại.")
+            script = (
+                "import sys; from pathlib import Path; from PIL import Image; "
+                "fsrc = Path('/content/fashn-vton-1.5/src'); "
+                "fsrc.exists() and sys.path.insert(0, str(fsrc)); "
+                "from fashn_vton import TryOnPipeline; "
+                "from character_pipeline.static_garment_3d import prepare_square_rgba; "
+                f"vton = TryOnPipeline(weights_dir={str(weights_dir)!r}); "
+                f"p = Image.open({str(target_person)!r}).convert('RGB'); "
+                f"g = Image.open({str(garment_path)!r}).convert('RGB'); "
+                f"img = vton(person_image=p, garment_image=g, category={category!r}, num_timesteps=20, seed={int(seed)}).images[0]; "
+                f"img.save({str(job_dir / 'char_custom.png')!r}); "
+                f"prepare_square_rgba(img, size=1024).save({str(rgba_path)!r})"
+            )
+            try:
+                subprocess.run([fashn_py, "-c", script], cwd=str(TRELLIS_ROOT), capture_output=True, text=True, check=True)
+            except subprocess.CalledProcessError as exc:
+                tail = ((exc.stderr or "") + "\n" + (exc.stdout or "")).strip()[-600:]
+                print(f"[FASHN VTON ERROR] exit={exc.returncode}\n{tail}", flush=True)
+                raise RuntimeError(f"FASHN VTON lỗi (exit {exc.returncode}); xem log server hoặc thông báo ngắn: {tail[-240:]}") from exc
+            return rgba_path
 
 
 async def _read_validated_image_upload(up: UploadFile, label: str) -> Image.Image:
@@ -195,7 +231,7 @@ def _run_mirror_2d_pipeline(
         with Image.open(mirror_dir / "char_custom.png") as out_img:
             return out_img.convert("RGB")
 
-    with tryon_lock:
+    with gpu_lock, _offload_trellis_to_cpu():
         return run_virtual_mirror_2d(
             garment_path=garment_path,
             out_dir=mirror_dir,
@@ -259,7 +295,7 @@ def _process_garment_job(task: dict) -> None:
             raise RuntimeError("Không tìm thấy ảnh trang phục đầu vào.")
 
         _update_job(job_id, status="processing", step="Đang thử đồ lên người mẫu (FASHN VTON)...")
-        rgba_path = _run_fashn_tryon_image(garment_path, gender, category, job_dir)
+        rgba_path = _run_fashn_tryon_image(garment_path, gender, category, job_dir, seed=seed)
     if _cancel_requested(job_id):
         return
 
@@ -267,42 +303,55 @@ def _process_garment_job(task: dict) -> None:
     if garment_mode == "hunyuan":
         _update_job(job_id, status="processing", step="Đang dựng nhân vật 3D với Hunyuan3D-2...")
         hy_py = os.environ.get("HUNYUAN_PYTHON", "/content/miniconda3/envs/hunyuan/bin/python")
-        if Path(hy_py).exists():
-            subprocess.run(
-                [
-                    hy_py,
-                    "-m",
-                    "character_pipeline.static_garment_3d",
-                    "--gender",
-                    gender,
-                    "--category",
-                    category,
-                    "--garment",
-                    str(garment_path),
-                    "--dressed-rgba",
-                    str(rgba_path),
-                    "--engine",
-                    "hunyuan",
-                    "--out-dir",
-                    str(job_dir),
-                    "--seed",
-                    str(seed),
-                ],
-                cwd=str(TRELLIS_ROOT),
-                check=True,
-            )
-            produced_glb = job_dir / "static_hunyuan.glb"
-            if produced_glb.exists():
+        with _offload_trellis_to_cpu():
+            if Path(hy_py).exists():
+                try:
+                    subprocess.run(
+                        [
+                            hy_py,
+                            "-m",
+                            "character_pipeline.static_garment_3d",
+                            "--gender",
+                            gender,
+                            "--category",
+                            category,
+                            "--garment",
+                            str(garment_path),
+                            "--dressed-rgba",
+                            str(rgba_path),
+                            "--engine",
+                            "hunyuan",
+                            "--out-dir",
+                            str(job_dir),
+                            "--seed",
+                            str(seed),
+                        ],
+                        cwd=str(TRELLIS_ROOT),
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                except subprocess.CalledProcessError as exc:
+                    tail = ((exc.stderr or "") + "\n" + (exc.stdout or "")).strip()[-600:]
+                    print(f"[HUNYUAN ERROR] exit={exc.returncode}\n{tail}", flush=True)
+                    raise RuntimeError(f"Hunyuan3D-2 lỗi (exit {exc.returncode}): {tail[-240:]}") from exc
+                produced_glb = job_dir / "static_hunyuan.glb"
+                if not produced_glb.is_file():
+                    raise RuntimeError("Hunyuan3D-2 chạy xong nhưng không tạo được file static_hunyuan.glb.")
                 shutil.move(str(produced_glb), str(glb_path))
-        else:
-            dressed_rgba = Image.open(rgba_path).convert("RGBA")
-            run_hunyuan_static(dressed_rgba, glb_path)
+            else:
+                dressed_rgba = Image.open(rgba_path).convert("RGBA")
+                run_hunyuan_static(dressed_rgba, glb_path)
     else:
         _update_job(job_id, status="processing", step="Đang tạo đa góc nhìn (Zero123++) + TRELLIS...")
-        z123 = _load_zero123_pipeline()
-
+        z123 = None
         dressed_rgba = Image.open(rgba_path).convert("RGBA")
         try:
+            if pipeline is not None and hasattr(pipeline, "cpu"):
+                pipeline.cpu()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            z123 = _load_zero123_pipeline()
             run_trellis_multiview_static(
                 dressed_rgba,
                 glb_path,
@@ -319,20 +368,27 @@ def _process_garment_job(task: dict) -> None:
                 gc.collect()
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
+            if pipeline is not None and hasattr(pipeline, "cuda"):
+                pipeline.cuda()
 
     if _cancel_requested(job_id):
         return
 
     _update_job(job_id, status="processing", step="Đang xuất STL/OBJ/PLY...", preview_ready=True)
     mesh = trimesh.load(str(glb_path), force="mesh")
-    for fmt in ("stl", "obj", "ply"):
+    _export_zup_stl(mesh, job_dir / "model.stl")
+    for fmt in ("obj", "ply"):
         mesh.export(str(job_dir / f"model.{fmt}"))
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+    extents, v_count, f_count = _extract_mesh_stats(mesh)
     _update_job(
         job_id,
         status="done",
         step="Hoàn tất",
+        extents_xyz=extents,
+        vertices=v_count,
+        faces=f_count,
         finished_at=time.time(),
         preview_ready=True,
     )
@@ -456,7 +512,8 @@ def _worker_loop() -> None:
                 job.update(status="processing", step="Đang chuẩn bị xử lý trên GPU...")
         try:
             if job is not None:
-                _process_single_job(task)
+                with gpu_lock:
+                    _process_single_job(task)
         except Exception as exc:
             torch.cuda.empty_cache()
             _update_job(
@@ -542,35 +599,48 @@ async def create_tryon_2d(
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    garment_pil = await _read_validated_image_upload(garment_image, "Ảnh trang phục")
-    person_pil = await _read_validated_image_upload(person_image, "Ảnh người") if person_image is not None else None
+    if not tryon_semaphore.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Máy chủ đang xử lý nhiều lượt thử đồ, vui lòng thử lại sau.")
 
-    _cleanup_expired_jobs()
-    mirror_id = f"mirror_{uuid.uuid4().hex[:10]}"
-    mirror_dir = OUTPUT_ROOT / mirror_id
-    mirror_dir.mkdir(parents=True, exist_ok=True)
-    garment_path = mirror_dir / "garment.png"
-    garment_pil.save(garment_path, format="PNG")
-    person_path: Optional[Path] = None
-    if person_pil is not None:
-        person_path = mirror_dir / "person.png"
-        person_pil.save(person_path, format="PNG")
-
-    t0 = time.perf_counter()
     try:
-        report = await asyncio.to_thread(
-            _run_mirror_2d_pipeline,
-            garment_path,
-            mirror_dir,
-            person_path,
-            normalized_gender,
-            normalized_category,
-            normalized_hair,
-            int(seed),
-        )
-    except Exception as exc:
-        shutil.rmtree(mirror_dir, ignore_errors=True)
-        raise HTTPException(status_code=500, detail=f"Thử đồ / đổi tóc 2D thất bại: {exc}") from exc
+        garment_pil = await _read_validated_image_upload(garment_image, "Ảnh trang phục")
+        person_pil = await _read_validated_image_upload(person_image, "Ảnh người") if person_image is not None else None
+
+        await asyncio.to_thread(_cleanup_expired_jobs)
+        mirror_id = f"mirror_{uuid.uuid4().hex[:10]}"
+        mirror_dir = OUTPUT_ROOT / mirror_id
+        mirror_dir.mkdir(parents=True, exist_ok=True)
+        garment_path = mirror_dir / "garment.png"
+        person_path: Optional[Path] = None
+
+        def _write_inputs():
+            garment_pil.save(garment_path, format="PNG")
+            if person_pil is not None:
+                p_out = mirror_dir / "person.png"
+                person_pil.save(p_out, format="PNG")
+                return p_out
+            return None
+
+        person_path = await asyncio.to_thread(_write_inputs)
+
+        t0 = time.perf_counter()
+        try:
+            report = await asyncio.to_thread(
+                _run_mirror_2d_pipeline,
+                garment_path,
+                mirror_dir,
+                person_path,
+                normalized_gender,
+                normalized_category,
+                normalized_hair,
+                int(seed),
+            )
+        except Exception as exc:
+            shutil.rmtree(mirror_dir, ignore_errors=True)
+            print(f"[TRYON-2D ERROR] {exc}", flush=True)
+            raise HTTPException(status_code=500, detail="Thử đồ / đổi tóc 2D thất bại trên GPU. Kiểm tra log Colab (/tmp/api.log).") from exc
+    finally:
+        tryon_semaphore.release()
 
     return {
         "mirror_id": mirror_id,
@@ -842,7 +912,9 @@ def download_model(
         if cur_height <= 0:
             raise HTTPException(status_code=500, detail="Kích thước lưới không hợp lệ.")
         loaded.apply_scale(height_mm / cur_height)
-        loaded.export(str(scaled_path))
+        tmp_scaled = job_dir / f".tmp_{size_tag}mm_{uuid.uuid4().hex[:6]}.{fmt}"
+        loaded.export(str(tmp_scaled))
+        os.replace(str(tmp_scaled), str(scaled_path))
 
     return FileResponse(
         path=str(scaled_path),

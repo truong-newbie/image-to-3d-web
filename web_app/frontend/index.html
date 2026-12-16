@@ -13,7 +13,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="./styles.css?v=queue-manage-1" />
+  <link rel="stylesheet" href="./styles.css?v=mirror2d-3" />
 </head>
 <body>
   <div class="container">
@@ -187,9 +187,9 @@
               <label style="display:flex; flex-direction:column; gap:4px; font-size:13px;">
                 <span>Engine dựng 3D</span>
                 <select id="garmentEngineSelect" class="btn btn-small" style="text-align:left;">
-                  <option value="both" selected>Cả 2 (So sánh Hướng 1 &amp; Hướng 3)</option>
-                  <option value="hunyuan">Hướng 1: Hunyuan3D-2</option>
-                  <option value="trellis_mv">Hướng 3: Zero123++ + TRELLIS</option>
+                  <option value="trellis_mv" selected>Hướng 3: Zero123++ + TRELLIS (nhanh, sẵn dùng)</option>
+                  <option value="both">Cả 2 (So sánh Hướng 1 &amp; 3 — cần ENABLE_HUNYUAN_3D)</option>
+                  <option value="hunyuan">Hướng 1: Hunyuan3D-2 (cần ENABLE_HUNYUAN_3D)</option>
                 </select>
               </label>
             </div>
@@ -526,7 +526,7 @@
   </div>
 
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="./app.js?v=mirror2d-2"></script>
+  <script type="module" src="./app.js?v=mirror2d-3"></script>
   <script type="module" src="./guide_viewer.js?v=guide-1"></script>
 </body>
 </html>

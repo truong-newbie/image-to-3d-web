@@ -215,11 +215,23 @@ def run_trellis_multiview_static(
     from trellis.pipelines import TrellisImageTo3DPipeline  # type: ignore
     from trellis.utils import postprocessing_utils  # type: ignore
 
+    if zero123_pipe is not None and trellis_pipeline is not None and hasattr(trellis_pipeline, "cpu"):
+        trellis_pipeline.cpu()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    views = generate_multiview_set(dressed_rgba, zero123_pipe=zero123_pipe)
+    if zero123_pipe is not None and hasattr(zero123_pipe, "to"):
+        try:
+            zero123_pipe.to("cpu")
+        except Exception:
+            pass
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
     pipe = trellis_pipeline or TrellisImageTo3DPipeline.from_pretrained("microsoft/TRELLIS-image-large")
     if hasattr(pipe, "cuda"):
         pipe.cuda()
-
-    views = generate_multiview_set(dressed_rgba, zero123_pipe=zero123_pipe)
     if len(views) > 1:
         outputs = pipe.run_multi_image(views, seed=int(seed), mode=multi_algo)
     else:
@@ -304,7 +316,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         person_img = Image.open(resolve_person_template(g)).convert("RGB")
         garment_img = Image.open(garment_path).convert("RGB")
         vton = TryOnPipeline(weights_dir=str(args.weights_dir))
-        dressed_rgb = vton(person_image=person_img, garment_image=garment_img, category=c, num_timesteps=20, seed=42).images[0]
+        dressed_rgb = vton(person_image=person_img, garment_image=garment_img, category=c, num_timesteps=20, seed=int(args.seed)).images[0]
         del vton
         gc.collect()
         if torch.cuda.is_available():

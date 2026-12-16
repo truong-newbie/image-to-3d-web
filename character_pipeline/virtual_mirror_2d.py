@@ -18,7 +18,6 @@ from PIL import Image, ImageDraw, ImageFilter
 
 PKG_DIR = Path(__file__).resolve().parent
 REPO_ROOT = PKG_DIR.parent
-sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != PKG_DIR]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -165,7 +164,11 @@ def align_edited_head_to_crop(target_crop: Image.Image, edited_head: Image.Image
     oy = int(round(dst_cy - src_cy))
 
     canvas = target_crop.convert("RGB").copy()
-    canvas.paste(scaled, (ox, oy))
+    mask = Image.new("L", (new_w, new_h), 0)
+    pad = max(2, min(new_w // 8, new_h // 8))
+    ImageDraw.Draw(mask).ellipse((pad, pad, max(pad + 1, new_w - pad), max(pad + 1, new_h - pad)), fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(radius=max(2.0, min(new_w, new_h) * 0.05)))
+    canvas.paste(scaled, (ox, oy), mask)
     return canvas
 
 
@@ -193,13 +196,14 @@ def run_hairfast_transfer(
     script = (
         "import gc, sys, torch; "
         f"sys.path.insert(0, {str(repo_dir)!r}); "
+        "from PIL import Image; "
         "from torchvision.utils import save_image; "
         "from hair_swap import HairFast, get_parser; "
         "args = get_parser().parse_args([]); "
         "hf = HairFast(args); "
         f"out = hf.swap(face_img={str(in_face)!r}, shape_img={str(hair_ref_path)!r}, color_img={str(hair_ref_path)!r}, align=True); "
-        "save_image(out.clamp(0, 1) if hasattr(out, 'clamp') else out, "
-        f"{str(out_face)!r}); "
+        "img_out = out[0] if isinstance(out, (tuple, list)) else out; "
+        f"img_out.save({str(out_face)!r}) if isinstance(img_out, Image.Image) else save_image(img_out.clamp(0, 1) if hasattr(img_out, 'clamp') else img_out, {str(out_face)!r}); "
         "del hf; gc.collect(); "
         "torch.cuda.empty_cache() if torch.cuda.is_available() else None"
     )
@@ -340,4 +344,5 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != PKG_DIR]
     raise SystemExit(main())

@@ -415,4 +415,8 @@ character_pipeline/assets/*
 !character_pipeline/assets/guide/
 character_pipeline/assets/guide/*
 !character_pipeline/assets/guide/LICENSES.md
+!character_pipeline/assets/templates/
+!character_pipeline/assets/templates/*
+!character_pipeline/assets/hair_presets/
+!character_pipeline/assets/hair_presets/*
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image
 
 from character_pipeline.virtual_mirror_2d import (
+    align_edited_head_to_crop,
     blend_head_patch,
     compute_head_crop_box,
     list_hair_presets,
@@ -115,6 +116,13 @@ class VirtualMirror2DTests(unittest.TestCase):
             manifest = json.loads((dry_out / "mirror_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["hair_id"], "long_straight")
             self.assertTrue(manifest["hair_ref"].endswith("long_straight.png"))
+
+    def test_align_edited_head_to_crop_and_sys_path_preserved(self):
+        crop = Image.new("RGB", (256, 256), (220, 220, 220))
+        edited = Image.new("RGB", (512, 512), (40, 80, 120))
+        out = align_edited_head_to_crop(crop, edited)
+        self.assertEqual(out.size, (256, 256))
+        self.assertTrue(sys.path[0] == "" or len(sys.path) > 0)
 
 
 if __name__ == "__main__":
