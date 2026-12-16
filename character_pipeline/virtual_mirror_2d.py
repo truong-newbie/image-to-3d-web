@@ -207,8 +207,18 @@ def run_hairfast_transfer(
         "del hf; gc.collect(); "
         "torch.cuda.empty_cache() if torch.cuda.is_available() else None"
     )
+    sub_env = os.environ.copy()
+    py_dir = str(Path(py_bin).resolve().parent)
+    sub_env["PATH"] = f"{py_dir}{os.pathsep}{sub_env.get('PATH', '')}"
     try:
-        subprocess.run([py_bin, "-c", script], cwd=str(repo_dir), capture_output=True, text=True, check=True)
+        subprocess.run(
+            [py_bin, "-c", script],
+            cwd=str(repo_dir),
+            env=sub_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
     except subprocess.CalledProcessError as exc:
         tail = ((exc.stderr or "") + "\n" + (exc.stdout or "")).strip()[-800:]
         raise RuntimeError(f"HairFastGAN lỗi (exit {exc.returncode}): {tail}") from exc
